@@ -61,7 +61,7 @@ private:
 	void _set_process(bool p_enabled);
 	void _update_stream_parameters();
 
-	bool _is_sample();
+	bool _is_sample(bool p_force_stream = false);
 
 public:
 	Vector<Ref<AudioStreamPlayback>> stream_playbacks;
@@ -89,7 +89,7 @@ public:
 
 	StringName get_bus() const;
 
-	Ref<AudioStreamPlayback> play_basic();
+	Ref<AudioStreamPlayback> play_basic(bool p_force_stream = false);
 	void seek(float p_seconds);
 	void stop_basic();
 	bool is_playing() const;

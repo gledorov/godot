@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="AudioStreamSceneCapture" inherits="AudioStream" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		A live mono audio stream captured by a [Microphone2D] or [Microphone3D].
+	</brief_description>
+	<description>
+		Assign this resource to a microphone node and to one or more audio stream players. The microphone mixes nearby positional audio sources into this stream. Each player reads the live stream independently.
+		By default, audio emitted by this stream is not captured back into microphones assigned this same resource. Microphones assigned other capture stream resources can capture and relay it, including back to this stream. The original source audio continues to play normally.
+		For example, create one [AudioStreamSceneCapture] resource, assign it to a [Microphone3D], then assign the same resource to an [AudioStreamPlayer3D] at the speaker or portal.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="buffer_length" type="float" setter="set_buffer_length" getter="get_buffer_length" default="0.25">
+			Length of the internal audio buffer in seconds. This controls how much captured audio can be buffered. Set this before the stream is initialized; attempting to change it afterward reports an error.
+		</member>
+		<member name="allow_feedback" type="bool" setter="set_allow_feedback" getter="is_feedback_allowed" default="false">
+			If [code]true[/code], microphones assigned this same resource can capture audio emitted by it, allowing direct feedback loops. This does not prevent other capture streams from relaying the audio.
+		</member>
+	</members>
+</class>

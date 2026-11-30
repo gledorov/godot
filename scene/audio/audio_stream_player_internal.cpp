@@ -64,7 +64,10 @@ void AudioStreamPlayerInternal::_update_stream_parameters() {
 	}
 }
 
-bool AudioStreamPlayerInternal::_is_sample() {
+bool AudioStreamPlayerInternal::_is_sample(bool p_force_stream) {
+	if (p_force_stream && get_playback_type() == AuSE::PlaybackType::PLAYBACK_TYPE_DEFAULT) {
+		return false;
+	}
 	return (AudioServer::get_singleton()->get_default_playback_type() == AuSE::PlaybackType::PLAYBACK_TYPE_SAMPLE && get_playback_type() == AuSE::PlaybackType::PLAYBACK_TYPE_DEFAULT) || get_playback_type() == AuSE::PlaybackType::PLAYBACK_TYPE_SAMPLE;
 }
 
@@ -142,7 +145,7 @@ void AudioStreamPlayerInternal::notification(int p_what) {
 	}
 }
 
-Ref<AudioStreamPlayback> AudioStreamPlayerInternal::play_basic() {
+Ref<AudioStreamPlayback> AudioStreamPlayerInternal::play_basic(bool p_force_stream) {
 	Ref<AudioStreamPlayback> stream_playback;
 	if (stream.is_null()) {
 		return stream_playback;
@@ -159,7 +162,7 @@ Ref<AudioStreamPlayback> AudioStreamPlayerInternal::play_basic() {
 	}
 
 	// Sample handling.
-	if (_is_sample()) {
+	if (_is_sample(p_force_stream)) {
 		if (stream->can_be_sampled()) {
 			stream_playback->set_is_sample(true);
 			if (stream_playback->get_is_sample() && stream_playback->get_sample_playback().is_null()) {

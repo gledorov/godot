@@ -40,6 +40,7 @@
 #include "scene/audio/audio_stream_player_internal.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/audio/audio_stream.h"
+#include "scene/resources/audio/audio_stream_scene_capture.h"
 #include "servers/audio/audio_server.h"
 
 #ifndef PHYSICS_3D_DISABLED
@@ -552,6 +553,29 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 		actual_pitch_scale = pitch_scale_sum / pitch_scale_weight;
 	}
 
+	const uint64_t world_id = world_3d->get_scenario().get_id();
+	AudioServerCaptureInfo capture_info;
+	capture_info.world_id = world_id;
+	capture_info.dimension = 3;
+	capture_info.position = global_pos;
+	capture_info.direction = get_global_transform().basis.get_column(2).normalized();
+	capture_info.volume_db = internal->volume_db;
+	capture_info.max_db = max_db;
+	capture_info.max_distance = max_distance;
+	capture_info.unit_size = unit_size;
+	capture_info.attenuation_model = attenuation_model;
+	capture_info.emission_angle_enabled = emission_angle_enabled;
+	capture_info.emission_angle = emission_angle;
+	capture_info.emission_angle_filter_attenuation_db = emission_angle_filter_attenuation_db;
+	if (AudioStreamSceneCapture *capture_stream = Object::cast_to<AudioStreamSceneCapture>(internal->stream.ptr())) {
+		capture_info.stream_id = static_cast<uint64_t>(capture_stream->get_instance_id());
+		capture_info.allow_feedback = capture_stream->is_feedback_allowed();
+	}
+	capture_info.enabled = true;
+	for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
+		AudioServer::get_singleton()->set_playback_capture_info(playback, capture_info);
+	}
+
 	for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
 		AudioServer::get_singleton()->set_playback_highshelf_params(playback, linear_attenuation, attenuation_filter_cutoff_hz);
 	}
@@ -649,7 +673,7 @@ float AudioStreamPlayer3D::get_pitch_scale() const {
 }
 
 void AudioStreamPlayer3D::play(float p_from_pos) {
-	Ref<AudioStreamPlayback> stream_playback = internal->play_basic();
+	Ref<AudioStreamPlayback> stream_playback = internal->play_basic(AudioServer::get_singleton()->has_capture_sources());
 	if (stream_playback.is_null()) {
 		return;
 	}

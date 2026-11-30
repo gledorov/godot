@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Microphone3D" inherits="Node3D" api_type="core" keywords="sound" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Captures 3D positional audio into an [AudioStreamSceneCapture].
+	</brief_description>
+	<description>
+		Mixes audio from active [AudioStreamPlayer3D] nodes in the same [World3D]. Each source's attenuation model, [member AudioStreamPlayer3D.unit_size], [member AudioStreamPlayer3D.max_distance], and emission angle determine how it is heard at this microphone. The original audio sources continue to play normally. Unless [member AudioStreamSceneCapture.allow_feedback] is enabled, audio emitted from this microphone's [AudioStreamSceneCapture] resource is not captured back into the same resource. Other capture streams can be relayed and can form feedback loops.
+		When a source's emission angle is enabled, its [member AudioStreamPlayer3D.emission_angle_filter_attenuation_db] is applied as a level reduction to captured audio outside the emission angle.
+		Assign the same [AudioStreamSceneCapture] resource to this node and to one or more [AudioStreamPlayer3D] nodes to re-emit the captured sound.
+		Captured audio is tapped before audio bus effects are applied.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="stream" type="AudioStreamSceneCapture" setter="set_stream" getter="get_stream">
+			The live audio stream receiving captured audio. Assign this resource to the [member AudioStreamPlayer3D.stream] of each player that should re-emit the audio.
+		</member>
+	</members>
+</class>

@@ -48,6 +48,66 @@
 #define MARK_EDITED
 #endif
 
+struct AudioServerCaptureSource {
+	Ref<AudioCaptureBuffer> buffer;
+	SafeNumeric<uint64_t> world_id;
+	SafeNumeric<uint64_t> stream_id;
+	SafeNumeric<uint32_t> dimension;
+	SafeNumeric<float> position_x;
+	SafeNumeric<float> position_y;
+	SafeNumeric<float> position_z;
+};
+
+float AudioServerCaptureInfo::get_gain(const Vector3 &p_source_offset) const {
+	const float distance = p_source_offset.length();
+	if (dimension == 2) {
+		if (max_distance <= 0.0f || distance > max_distance) {
+			return 0.0f;
+		}
+		return Math::db_to_linear(volume_db) * Math::pow(MAX(0.0f, 1.0f - distance / max_distance), attenuation);
+	}
+
+	if (dimension != 3 || (max_distance > 0.0f && distance > max_distance)) {
+		return 0.0f;
+	}
+
+	float attenuation_db = 0.0f;
+	switch (attenuation_model) {
+		case 0: { // Inverse distance.
+			attenuation_db = Math::linear_to_db(1.0f / ((distance / unit_size) + CMP_EPSILON));
+		} break;
+		case 1: { // Inverse square distance.
+			float normalized_distance = distance / unit_size;
+			normalized_distance *= normalized_distance;
+			attenuation_db = Math::linear_to_db(1.0f / (normalized_distance + CMP_EPSILON));
+		} break;
+		case 2: { // Logarithmic.
+			attenuation_db = -20.0f * Math::log(distance / unit_size + CMP_EPSILON);
+		} break;
+		case 3: { // Disabled.
+		} break;
+	}
+
+	float gain = Math::db_to_linear(MIN(volume_db + attenuation_db, max_db));
+	if (max_distance > 0.0f) {
+		gain *= MAX(0.0f, 1.0f - distance / max_distance);
+	}
+
+	if (emission_angle_enabled) {
+		const float direction_dot = CLAMP(p_source_offset.normalized().dot(direction), -1.0f, 1.0f);
+		const float angle = Math::rad_to_deg(Math::acos(direction_dot));
+		if (angle > emission_angle) {
+			gain *= Math::db_to_linear(emission_angle_filter_attenuation_db);
+		}
+	}
+
+	return gain;
+}
+
+bool AudioServerCaptureInfo::can_be_captured_by(uint64_t p_capture_stream_id) const {
+	return allow_feedback || stream_id == 0 || stream_id != p_capture_stream_id;
+}
+
 void AudioServer::_driver_process(int p_frames, int32_t *p_buffer) {
 	mix_count++;
 	int todo = p_frames;
@@ -129,6 +189,9 @@ void AudioServer::_driver_process(int p_frames, int32_t *p_buffer) {
 }
 
 void AudioServer::_mix_step() {
+	const uint64_t capture_mix_count = mix_frames;
+	_begin_capture_sources(capture_mix_count);
+
 	bool solo_mode = false;
 
 	for (int i = 0; i < buses.size(); i++) {
@@ -223,6 +286,8 @@ void AudioServer::_mix_step() {
 				playback->lookahead[i] = buf[buffer_size + i];
 			}
 		}
+
+		_mix_capture_sources(playback, &buf[AuSC::LOOKAHEAD_BUFFER_SIZE]);
 
 		// Get the bus details for this playback. This contains information about which buses the playback is assigned to and the volume of the playback on each bus.
 		AudioStreamPlaybackBusDetails *bus_details_ptr = playback->bus_details.load();
@@ -326,6 +391,8 @@ void AudioServer::_mix_step() {
 				break;
 		}
 	}
+
+	_end_capture_sources(capture_mix_count);
 
 	// Now that all of the buses have their audio sources mixed into them, we can process the effects and bus sends.
 	for (int i = buses.size() - 1; i >= 0; i--) {
@@ -452,6 +519,73 @@ void AudioServer::_mix_step() {
 
 	mix_frames += buffer_size;
 	to_mix = buffer_size;
+}
+
+void AudioServer::_begin_capture_sources(uint64_t p_mix_count) {
+	for (AudioServerCaptureSource *source : capture_source_list) {
+		source->buffer->begin_block(p_mix_count, buffer_size);
+	}
+}
+
+void AudioServer::_mix_capture_sources(AudioStreamPlaybackListNode *p_playback, const AudioFrame *p_buffer) {
+	const AudioStreamPlaybackListNode::PlaybackState state = p_playback->state.load();
+	if (!p_playback->capture_enabled.get() || state == AudioStreamPlaybackListNode::PAUSED || state == AudioStreamPlaybackListNode::AWAITING_DELETION) {
+		return;
+	}
+
+	const uint64_t world_id = p_playback->capture_world_id.get();
+	const uint32_t dimension = p_playback->capture_dimension.get();
+	if (world_id == 0 || dimension == 0) {
+		return;
+	}
+
+	const Vector3 source_position(
+			p_playback->capture_position_x.get(),
+			p_playback->capture_position_y.get(),
+			p_playback->capture_position_z.get());
+	AudioServerCaptureInfo capture_info;
+	capture_info.dimension = dimension;
+	capture_info.stream_id = p_playback->capture_stream_id.get();
+	capture_info.direction = Vector3(
+			p_playback->capture_direction_x.get(),
+			p_playback->capture_direction_y.get(),
+			p_playback->capture_direction_z.get());
+	capture_info.max_distance = p_playback->capture_max_distance.get();
+	capture_info.attenuation = p_playback->capture_attenuation.get();
+	capture_info.unit_size = p_playback->capture_unit_size.get();
+	capture_info.volume_db = p_playback->capture_volume_db.get();
+	capture_info.max_db = p_playback->capture_max_db.get();
+	capture_info.attenuation_model = p_playback->capture_attenuation_model.get();
+	capture_info.emission_angle_enabled = p_playback->capture_emission_angle_enabled.get() != 0;
+	capture_info.allow_feedback = p_playback->capture_allow_feedback.get() != 0;
+	capture_info.emission_angle = p_playback->capture_emission_angle.get();
+	capture_info.emission_angle_filter_attenuation_db = p_playback->capture_emission_angle_filter_attenuation_db.get();
+	for (AudioServerCaptureSource *source : capture_source_list) {
+		if (source->world_id.get() != world_id || source->dimension.get() != dimension) {
+			continue;
+		}
+		// By default, don't feed a stream's own output straight back into its input.
+		// Other capture streams can still relay it; AudioStreamSceneCapture can opt into direct feedback.
+		if (!capture_info.can_be_captured_by(source->stream_id.get())) {
+			continue;
+		}
+
+		const Vector3 offset = source_position - Vector3(
+				source->position_x.get(),
+				source->position_y.get(),
+				source->position_z.get());
+		const float source_gain = capture_info.get_gain(offset);
+		if (source_gain <= 0.0f) {
+			continue;
+		}
+		source->buffer->add_frames(p_buffer, buffer_size, source_gain);
+	}
+}
+
+void AudioServer::_end_capture_sources(uint64_t p_mix_count) {
+	for (AudioServerCaptureSource *source : capture_source_list) {
+		source->buffer->end_block(p_mix_count);
+	}
 }
 
 void AudioServer::_mix_step_for_channel(AudioFrame *p_out_buf, AudioFrame *p_source_buf, AudioFrame p_vol_start, AudioFrame p_vol_final, float p_attenuation_filter_cutoff_hz, float p_highshelf_gain, AudioFilterSW::Processor *p_processor_l, AudioFilterSW::Processor *p_processor_r) {
@@ -1248,6 +1382,77 @@ void AudioServer::set_playback_highshelf_params(Ref<AudioStreamPlayback> p_playb
 	playback_node->highshelf_gain.set(p_gain);
 }
 
+void AudioServer::set_playback_capture_info(Ref<AudioStreamPlayback> p_playback, const AudioServerCaptureInfo &p_capture_info) {
+	ERR_FAIL_COND(p_playback.is_null());
+
+	AudioStreamPlaybackListNode *playback_node = _find_playback_list_node(p_playback);
+	if (!playback_node) {
+		return;
+	}
+
+	playback_node->capture_world_id.set(p_capture_info.enabled ? p_capture_info.world_id : 0);
+	playback_node->capture_dimension.set(p_capture_info.enabled ? p_capture_info.dimension : 0);
+	playback_node->capture_position_x.set(p_capture_info.position.x);
+	playback_node->capture_position_y.set(p_capture_info.position.y);
+	playback_node->capture_position_z.set(p_capture_info.position.z);
+	playback_node->capture_direction_x.set(p_capture_info.direction.x);
+	playback_node->capture_direction_y.set(p_capture_info.direction.y);
+	playback_node->capture_direction_z.set(p_capture_info.direction.z);
+	playback_node->capture_volume_db.set(p_capture_info.volume_db);
+	playback_node->capture_max_db.set(p_capture_info.max_db);
+	playback_node->capture_max_distance.set(p_capture_info.max_distance);
+	playback_node->capture_attenuation.set(p_capture_info.attenuation);
+	playback_node->capture_unit_size.set(p_capture_info.unit_size);
+	playback_node->capture_emission_angle.set(p_capture_info.emission_angle);
+	playback_node->capture_emission_angle_filter_attenuation_db.set(p_capture_info.emission_angle_filter_attenuation_db);
+	playback_node->capture_attenuation_model.set(p_capture_info.attenuation_model);
+	playback_node->capture_stream_id.set(p_capture_info.stream_id);
+	playback_node->capture_allow_feedback.set(p_capture_info.allow_feedback ? 1 : 0);
+	playback_node->capture_emission_angle_enabled.set(p_capture_info.emission_angle_enabled ? 1 : 0);
+	playback_node->capture_enabled.set(p_capture_info.enabled ? 1 : 0);
+}
+
+AudioServerCaptureSource *AudioServer::add_capture_source(const Ref<AudioCaptureBuffer> &p_buffer, uint64_t p_world_id, bool p_is_3d, const Vector3 &p_position, uint64_t p_stream_id) {
+	ERR_FAIL_COND_V(p_buffer.is_null(), nullptr);
+
+	AudioServerCaptureSource *source = memnew(AudioServerCaptureSource);
+	source->buffer = p_buffer;
+	source->world_id.set(p_world_id);
+	source->stream_id.set(p_stream_id);
+	source->dimension.set(p_is_3d ? 3 : 2);
+	source->position_x.set(p_position.x);
+	source->position_y.set(p_position.y);
+	source->position_z.set(p_position.z);
+	capture_source_list.insert(source);
+	capture_source_count.increment();
+	return source;
+}
+
+void AudioServer::update_capture_source(AudioServerCaptureSource *p_source, const Vector3 &p_position) {
+	ERR_FAIL_NULL(p_source);
+	p_source->position_x.set(p_position.x);
+	p_source->position_y.set(p_position.y);
+	p_source->position_z.set(p_position.z);
+}
+
+void AudioServer::remove_capture_source(AudioServerCaptureSource *p_source) {
+	if (!p_source) {
+		return;
+	}
+
+	SafeList<AudioServerCaptureSource *>::Iterator source = capture_source_list.find(p_source);
+	if (source != capture_source_list.end()) {
+		capture_source_list.erase(source, [](AudioServerCaptureSource *p) {
+			memdelete(p);
+		});
+		capture_source_count.decrement();
+	}
+}
+
+bool AudioServer::has_capture_sources() const {
+	return capture_source_count.get() > 0;
+}
+
 bool AudioServer::is_playback_active(Ref<AudioStreamPlayback> p_playback) {
 	ERR_FAIL_COND_V(p_playback.is_null(), false);
 
@@ -1457,6 +1662,7 @@ void AudioServer::_cleanup_lists() {
 	update_callback_list.maybe_cleanup();
 	listener_changed_callback_list.maybe_cleanup();
 	playback_list.maybe_cleanup();
+	capture_source_list.maybe_cleanup();
 	for (AudioStreamPlaybackBusDetails *bus_details : bus_details_graveyard_frame_old) {
 		bus_details_graveyard_frame_old.erase(bus_details, [](AudioStreamPlaybackBusDetails *d) { delete d; });
 	}

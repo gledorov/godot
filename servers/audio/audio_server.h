@@ -30,8 +30,10 @@
 
 #pragma once
 
+#include "core/math/vector3.h"
 #include "core/templates/safe_list.h"
 #include "core/variant/variant.h"
+#include "servers/audio/audio_capture_buffer.h"
 #include "servers/audio/audio_bus_layout.h"
 #include "servers/audio/audio_effect.h"
 #include "servers/audio/audio_filter_sw.h"
@@ -45,6 +47,29 @@ class AudioStream;
 class AudioStreamPlayback;
 class AudioSamplePlayback;
 class AudioBusLayout;
+struct AudioServerCaptureSource;
+
+struct AudioServerCaptureInfo {
+	uint64_t world_id = 0;
+	Vector3 position;
+	Vector3 direction;
+	float volume_db = 0.0f;
+	float max_db = 0.0f;
+	float max_distance = 0.0f;
+	float attenuation = 1.0f;
+	float unit_size = 1.0f;
+	float emission_angle = 45.0f;
+	float emission_angle_filter_attenuation_db = -12.0f;
+	uint32_t dimension = 0;
+	uint32_t attenuation_model = 0;
+	uint64_t stream_id = 0;
+	bool enabled = false;
+	bool emission_angle_enabled = false;
+	bool allow_feedback = false;
+
+	float get_gain(const Vector3 &p_source_offset) const;
+	bool can_be_captured_by(uint64_t p_capture_stream_id) const;
+};
 
 class AudioServer : public Object {
 	GDCLASS(AudioServer, Object);
@@ -81,6 +106,7 @@ private:
 
 	bool input_device_active = false;
 	int input_buffer_ofs = 0;
+	SafeNumeric<uint32_t> capture_source_count;
 
 	struct Bus {
 		StringName name;
@@ -144,6 +170,26 @@ private:
 		SafeNumeric<float> pitch_scale;
 		SafeNumeric<float> highshelf_gain;
 		SafeNumeric<float> attenuation_filter_cutoff_hz; // This isn't used unless highshelf_gain is nonzero.
+		SafeNumeric<uint64_t> capture_world_id;
+		SafeNumeric<uint32_t> capture_dimension;
+		SafeNumeric<float> capture_position_x;
+		SafeNumeric<float> capture_position_y;
+		SafeNumeric<float> capture_position_z;
+		SafeNumeric<float> capture_direction_x;
+		SafeNumeric<float> capture_direction_y;
+		SafeNumeric<float> capture_direction_z;
+		SafeNumeric<float> capture_volume_db;
+		SafeNumeric<float> capture_max_db;
+		SafeNumeric<float> capture_max_distance;
+		SafeNumeric<float> capture_attenuation;
+		SafeNumeric<float> capture_unit_size;
+		SafeNumeric<float> capture_emission_angle;
+		SafeNumeric<float> capture_emission_angle_filter_attenuation_db;
+		SafeNumeric<uint32_t> capture_attenuation_model;
+		SafeNumeric<uint64_t> capture_stream_id;
+		SafeNumeric<uint32_t> capture_allow_feedback;
+		SafeNumeric<uint32_t> capture_enabled;
+		SafeNumeric<uint32_t> capture_emission_angle_enabled;
 		AudioFilterSW::Processor filter_process[8];
 		// Updating this ref after the list node is created breaks consistency guarantees, don't do it!
 		Ref<AudioStreamPlayback> stream_playback;
@@ -160,6 +206,7 @@ private:
 	};
 
 	SafeList<AudioStreamPlaybackListNode *> playback_list;
+	SafeList<AudioServerCaptureSource *> capture_source_list;
 	SafeNumeric<int32_t> playback_stream_count;
 	SafeList<AudioStreamPlaybackBusDetails *> bus_details_graveyard;
 	uint64_t playback_stream_idle_since_msec = 0;
@@ -169,6 +216,9 @@ private:
 	void _set_output_driver_sleep(bool p_enable);
 
 	void _cleanup_lists();
+	void _begin_capture_sources(uint64_t p_mix_count);
+	void _mix_capture_sources(AudioStreamPlaybackListNode *p_playback, const AudioFrame *p_buffer);
+	void _end_capture_sources(uint64_t p_mix_count);
 
 	// TODO document if this is necessary.
 	SafeList<AudioStreamPlaybackBusDetails *> bus_details_graveyard_frame_old;
@@ -298,6 +348,11 @@ public:
 	void set_playback_pitch_scale(Ref<AudioStreamPlayback> p_playback, float p_pitch_scale);
 	void set_playback_paused(Ref<AudioStreamPlayback> p_playback, bool p_paused);
 	void set_playback_highshelf_params(Ref<AudioStreamPlayback> p_playback, float p_gain, float p_attenuation_cutoff_hz);
+	void set_playback_capture_info(Ref<AudioStreamPlayback> p_playback, const AudioServerCaptureInfo &p_capture_info);
+	AudioServerCaptureSource *add_capture_source(const Ref<AudioCaptureBuffer> &p_buffer, uint64_t p_world_id, bool p_is_3d, const Vector3 &p_position, uint64_t p_stream_id);
+	void update_capture_source(AudioServerCaptureSource *p_source, const Vector3 &p_position);
+	void remove_capture_source(AudioServerCaptureSource *p_source);
+	bool has_capture_sources() const;
 
 	bool is_playback_active(Ref<AudioStreamPlayback> p_playback);
 	float get_playback_position(Ref<AudioStreamPlayback> p_playback);

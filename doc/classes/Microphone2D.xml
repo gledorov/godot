@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Microphone2D" inherits="Node2D" api_type="core" keywords="sound" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Captures 2D positional audio into an [AudioStreamSceneCapture].
+	</brief_description>
+	<description>
+		Mixes audio from active [AudioStreamPlayer2D] nodes in the same [World2D]. Each source's [member AudioStreamPlayer2D.max_distance] and [member AudioStreamPlayer2D.attenuation] determine how it is heard at this microphone. The original audio sources continue to play normally. Unless [member AudioStreamSceneCapture.allow_feedback] is enabled, audio emitted from this microphone's [AudioStreamSceneCapture] resource is not captured back into the same resource. Other capture streams can be relayed and can form feedback loops.
+		Assign the same [AudioStreamSceneCapture] resource to this node and to one or more [AudioStreamPlayer2D] nodes to re-emit the captured sound.
+		Captured audio is tapped before audio bus effects are applied.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="stream" type="AudioStreamSceneCapture" setter="set_stream" getter="get_stream">
+			The live audio stream receiving captured audio. Assign this resource to the [member AudioStreamPlayer2D.stream] of each player that should re-emit the audio.
+		</member>
+	</members>
+</class>

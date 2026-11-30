@@ -38,6 +38,7 @@
 #include "scene/audio/audio_stream_player_internal.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/audio/audio_stream.h"
+#include "scene/resources/audio/audio_stream_scene_capture.h"
 #include "scene/resources/world_2d.h"
 #include "servers/audio/audio_server.h"
 
@@ -200,6 +201,19 @@ void AudioStreamPlayer2D::_update_panning() {
 
 	for (const Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
 		AudioServer::get_singleton()->set_playback_pitch_scale(playback, internal->pitch_scale);
+		AudioServerCaptureInfo capture_info;
+		capture_info.world_id = world_2d->get_canvas().get_id();
+		capture_info.dimension = 2;
+		capture_info.position = Vector3(global_pos.x, global_pos.y, 0.0f);
+		capture_info.volume_db = internal->volume_db;
+		capture_info.max_distance = max_distance;
+		capture_info.attenuation = attenuation;
+		if (AudioStreamSceneCapture *capture_stream = Object::cast_to<AudioStreamSceneCapture>(internal->stream.ptr())) {
+			capture_info.stream_id = static_cast<uint64_t>(capture_stream->get_instance_id());
+			capture_info.allow_feedback = capture_stream->is_feedback_allowed();
+		}
+		capture_info.enabled = true;
+		AudioServer::get_singleton()->set_playback_capture_info(playback, capture_info);
 		if (playback->get_is_sample() && playback->get_sample_playback().is_valid()) {
 			Ref<AudioSamplePlayback> sample_playback = playback->get_sample_playback();
 			AudioServer::get_singleton()->update_sample_playback_pitch_scale(sample_playback, internal->pitch_scale);
@@ -243,7 +257,7 @@ float AudioStreamPlayer2D::get_pitch_scale() const {
 }
 
 void AudioStreamPlayer2D::play(float p_from_pos) {
-	Ref<AudioStreamPlayback> stream_playback = internal->play_basic();
+	Ref<AudioStreamPlayback> stream_playback = internal->play_basic(AudioServer::get_singleton()->has_capture_sources());
 	if (stream_playback.is_null()) {
 		return;
 	}
