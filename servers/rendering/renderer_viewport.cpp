@@ -979,6 +979,10 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 			}
 		}
 
+		if (vp->use_mipmaps) {
+			RSG::texture_storage->render_target_generate_mipmaps(vp->render_target);
+		}
+
 		if (vp->update_mode == RSE::VIEWPORT_UPDATE_ONCE) {
 			vp->update_mode = RSE::VIEWPORT_UPDATE_DISABLED;
 		}
@@ -1502,6 +1506,18 @@ void RendererViewport::viewport_set_use_debanding(RID p_viewport, bool p_use_deb
 	}
 	viewport->use_debanding = p_use_debanding;
 	RSG::texture_storage->render_target_set_use_debanding(viewport->render_target, p_use_debanding);
+	_configure_3d_render_buffers(viewport);
+}
+
+void RendererViewport::viewport_set_use_mipmaps(RID p_viewport, bool p_use_mipmaps) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	if (viewport->use_mipmaps == p_use_mipmaps) {
+		return;
+	}
+	viewport->use_mipmaps = p_use_mipmaps;
+	RSG::texture_storage->render_target_set_use_mipmaps(viewport->render_target, p_use_mipmaps);
 	_configure_3d_render_buffers(viewport);
 }
 

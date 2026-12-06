@@ -1340,6 +1340,20 @@ bool Viewport::is_using_hdr_2d() const {
 	return use_hdr_2d;
 }
 
+void Viewport::set_use_mipmaps(bool p_enable) {
+	ERR_MAIN_THREAD_GUARD;
+	if (use_mipmaps == p_enable) {
+		return;
+	}
+	use_mipmaps = p_enable;
+	RS::get_singleton()->viewport_set_use_mipmaps(viewport, p_enable);
+}
+
+bool Viewport::is_using_mipmaps() const {
+	ERR_READ_THREAD_GUARD_V(false);
+	return use_mipmaps;
+}
+
 void Viewport::set_world_2d(const Ref<World2D> &p_world_2d) {
 	ERR_MAIN_THREAD_GUARD;
 	if (world_2d == p_world_2d) {
@@ -5216,6 +5230,9 @@ void Viewport::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_use_hdr_2d", "enable"), &Viewport::set_use_hdr_2d);
 	ClassDB::bind_method(D_METHOD("is_using_hdr_2d"), &Viewport::is_using_hdr_2d);
 
+	ClassDB::bind_method(D_METHOD("set_use_mipmaps", "enable"), &Viewport::set_use_mipmaps);
+	ClassDB::bind_method(D_METHOD("is_using_mipmaps"), &Viewport::is_using_mipmaps);
+
 	ClassDB::bind_method(D_METHOD("set_msaa_2d", "msaa"), &Viewport::set_msaa_2d);
 	ClassDB::bind_method(D_METHOD("get_msaa_2d"), &Viewport::get_msaa_2d);
 
@@ -5417,6 +5434,7 @@ void Viewport::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "mesh_lod_threshold", PROPERTY_HINT_RANGE, "0,1024,0.1"), "set_mesh_lod_threshold", "get_mesh_lod_threshold");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "debug_draw", PROPERTY_HINT_ENUM, "Disabled,Unshaded,Lighting,Overdraw,Wireframe,Normal Buffer,VoxelGI Albedo,VoxelGI Lighting,VoxelGI Emission,Shadow Atlas,Directional Shadow Map,Scene Luminance,SSAO,SSIL,Directional Shadow Splits,Decal Atlas,SDFGI Cascades,SDFGI Probes,VoxelGI/SDFGI Buffer,Disable Mesh LOD,OmniLight3D Cluster,SpotLight3D Cluster,Decal Cluster,ReflectionProbe Cluster,Occlusion Culling Buffer,Motion Vectors,Internal Buffer,AreaLight3D Cluster,AreaLight3D Atlas"), "set_debug_draw", "get_debug_draw");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_hdr_2d"), "set_use_hdr_2d", "is_using_hdr_2d");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_mipmaps"), "set_use_mipmaps", "is_using_mipmaps");
 
 #ifndef _3D_DISABLED
 	ADD_GROUP("Scaling 3D", "");
