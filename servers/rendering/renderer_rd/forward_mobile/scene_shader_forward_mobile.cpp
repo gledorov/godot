@@ -87,8 +87,8 @@ void SceneShaderForwardMobile::ShaderData::set_code(const String &p_code) {
 	int depth_drawi = DEPTH_DRAW_OPAQUE;
 
 	int stencil_readi = 0;
-	int stencil_writei = 0;
-	int stencil_write_depth_faili = 0;
+	int stencil_pass_opi = 0;
+	int stencil_depth_fail_opi = 0;
 	int stencil_comparei = STENCIL_COMPARE_ALWAYS;
 	int stencil_referencei = -1;
 
@@ -153,9 +153,21 @@ void SceneShaderForwardMobile::ShaderData::set_code(const String &p_code) {
 	actions.write_flag_pointers["TANGENT"] = &writes_tangent;
 	actions.write_flag_pointers["BINORMAL"] = &writes_tangent;
 
-	actions.stencil_mode_values["read"] = Pair<int *, int>(&stencil_readi, STENCIL_FLAG_READ);
-	actions.stencil_mode_values["write"] = Pair<int *, int>(&stencil_writei, STENCIL_FLAG_WRITE);
-	actions.stencil_mode_values["write_depth_fail"] = Pair<int *, int>(&stencil_write_depth_faili, STENCIL_FLAG_WRITE_DEPTH_FAIL);
+	actions.stencil_mode_values["read"] = Pair<int *, int>(&stencil_readi, 1);
+
+	actions.stencil_mode_values["write"] = Pair<int *, int>(&stencil_pass_opi, 2);
+	actions.stencil_mode_values["increment_wrap"] = Pair<int *, int>(&stencil_pass_opi, 6);
+	actions.stencil_mode_values["decrement_wrap"] = Pair<int *, int>(&stencil_pass_opi, 7);
+	actions.stencil_mode_values["increment_clamp"] = Pair<int *, int>(&stencil_pass_opi, 3);
+	actions.stencil_mode_values["decrement_clamp"] = Pair<int *, int>(&stencil_pass_opi, 4);
+	actions.stencil_mode_values["invert"] = Pair<int *, int>(&stencil_pass_opi, 5);
+
+	actions.stencil_mode_values["write_depth_fail"] = Pair<int *, int>(&stencil_depth_fail_opi, 2);
+	actions.stencil_mode_values["increment_wrap_depth_fail"] = Pair<int *, int>(&stencil_depth_fail_opi, 6);
+	actions.stencil_mode_values["decrement_wrap_depth_fail"] = Pair<int *, int>(&stencil_depth_fail_opi, 7);
+	actions.stencil_mode_values["increment_clamp_depth_fail"] = Pair<int *, int>(&stencil_depth_fail_opi, 3);
+	actions.stencil_mode_values["decrement_clamp_depth_fail"] = Pair<int *, int>(&stencil_depth_fail_opi, 4);
+	actions.stencil_mode_values["invert_depth_fail"] = Pair<int *, int>(&stencil_depth_fail_opi, 5);
 
 	actions.stencil_mode_values["compare_less"] = Pair<int *, int>(&stencil_comparei, STENCIL_COMPARE_LESS);
 	actions.stencil_mode_values["compare_equal"] = Pair<int *, int>(&stencil_comparei, STENCIL_COMPARE_EQUAL);
@@ -207,7 +219,9 @@ void SceneShaderForwardMobile::ShaderData::set_code(const String &p_code) {
 	uses_tangent |= uses_bent_normal_map;
 
 	stencil_enabled = stencil_referencei != -1;
-	stencil_flags = stencil_readi | stencil_writei | stencil_write_depth_faili;
+	stencil_flags = stencil_readi ? STENCIL_FLAG_READ : 0;
+	stencil_pass_op = stencil_pass_opi;
+	stencil_depth_fail_op = stencil_depth_fail_opi;
 	stencil_compare = StencilCompare(stencil_comparei);
 	stencil_reference = stencil_referencei;
 
@@ -357,13 +371,13 @@ void SceneShaderForwardMobile::ShaderData::_create_pipeline(PipelineKey p_pipeli
 			op.compare_mask = stencil_mask;
 		}
 
-		if (stencil_flags & STENCIL_FLAG_WRITE) {
-			op.pass = RD::STENCIL_OP_REPLACE;
+		if (stencil_pass_op != RD::STENCIL_OP_KEEP) {
+			op.pass = (RD::StencilOperation)stencil_pass_op;
 			op.write_mask = stencil_mask;
 		}
 
-		if (stencil_flags & STENCIL_FLAG_WRITE_DEPTH_FAIL) {
-			op.depth_fail = RD::STENCIL_OP_REPLACE;
+		if (stencil_depth_fail_op != RD::STENCIL_OP_KEEP) {
+			op.depth_fail = (RD::StencilOperation)stencil_depth_fail_op;
 			op.write_mask = stencil_mask;
 		}
 
@@ -814,8 +828,19 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 		actions.render_mode_defines["depth_draw_never"] = "#define DEPTH_DRAW_NEVER_USED\n";
 		actions.render_mode_defines["depth_draw_always"] = "#define DEPTH_DRAW_ALWAYS_USED\n";
 		actions.render_mode_defines["depth_test_disabled"] = "#define DEPTH_TEST_DISABLED_USED\n";
-		actions.stencil_mode_defines["write"] = "#define STENCIL_WRITE_USED\n";
-		actions.stencil_mode_defines["write_depth_fail"] = "#define STENCIL_WRITE_USED\n";
+		const char *write_define = "#define STENCIL_WRITE_USED\n";
+		actions.stencil_mode_defines["write"] = write_define;
+		actions.stencil_mode_defines["write_depth_fail"] = write_define;
+		actions.stencil_mode_defines["increment_wrap"] = write_define;
+		actions.stencil_mode_defines["decrement_wrap"] = write_define;
+		actions.stencil_mode_defines["increment_clamp"] = write_define;
+		actions.stencil_mode_defines["decrement_clamp"] = write_define;
+		actions.stencil_mode_defines["increment_wrap_depth_fail"] = write_define;
+		actions.stencil_mode_defines["decrement_wrap_depth_fail"] = write_define;
+		actions.stencil_mode_defines["increment_clamp_depth_fail"] = write_define;
+		actions.stencil_mode_defines["decrement_clamp_depth_fail"] = write_define;
+		actions.stencil_mode_defines["invert"] = write_define;
+		actions.stencil_mode_defines["invert_depth_fail"] = write_define;
 
 		bool force_lambert = GLOBAL_GET("rendering/shading/overrides/force_lambert_over_burley");
 		if (!force_lambert) {

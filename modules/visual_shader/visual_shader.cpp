@@ -1412,15 +1412,37 @@ bool VisualShader::_set(const StringName &p_name, const Variant &p_value) {
 		_queue_update();
 		return true;
 	} else if (prop_name.begins_with("stencil_flags/")) {
-		StringName flag = prop_name.get_slicec('/', 1);
+		String flag = prop_name.get_slicec('/', 1);
 		bool enable = p_value;
 		if (enable) {
 			stencil_flags.insert(flag);
-			if (flag == "read") {
-				stencil_flags.erase("write");
-				stencil_flags.erase("write_depth_fail");
-			} else if (flag == "write" || flag == "write_depth_fail") {
+			bool is_read = (flag == "read");
+			bool is_depth_fail = flag.contains("depth_fail");
+			if (is_read) {
+				Vector<String> to_erase;
+				for (const String &f : stencil_flags) {
+					if (f != "read") {
+						to_erase.push_back(f);
+					}
+				}
+				for (const String &f : to_erase) {
+					stencil_flags.erase(f);
+				}
+			} else if (!flag.begins_with("compare_")) {
 				stencil_flags.erase("read");
+				Vector<String> to_erase;
+				for (const String &f : stencil_flags) {
+					if (f == "read" || f.begins_with("compare_")) {
+						continue;
+					}
+					bool f_df = f.contains("depth_fail");
+					if (f_df == is_depth_fail && f != flag) {
+						to_erase.push_back(f);
+					}
+				}
+				for (const String &f : to_erase) {
+					stencil_flags.erase(f);
+				}
 			}
 		} else {
 			stencil_flags.erase(flag);
@@ -1885,7 +1907,14 @@ void VisualShader::_update_shader() const {
 
 	const Vector<ShaderLanguage::ModeInfo> &smodes = ShaderTypes::get_singleton()->get_stencil_modes(RSE::ShaderMode(shader_mode));
 
-	if (stencil_enabled && smodes.size() > 0 && (stencil_flags.has("read") || stencil_flags.has("write") || stencil_flags.has("write_depth_fail"))) {
+	bool has_write_flag = false;
+	for (const String &f : stencil_flags) {
+		if (f != "read" && !f.begins_with("compare_")) {
+			has_write_flag = true;
+			break;
+		}
+	}
+	if (stencil_enabled && smodes.size() > 0 && (stencil_flags.has("read") || has_write_flag)) {
 		String stencil_mode;
 
 		Vector<String> flag_names;

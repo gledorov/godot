@@ -264,6 +264,18 @@ ShaderTypes::ShaderTypes() {
 		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("read") });
 		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("write") });
 		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("write_depth_fail") });
+		// Stencil increment/decrement operations (wrap and clamp variants).
+		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("increment_wrap") });
+		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("decrement_wrap") });
+		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("increment_clamp") });
+		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("decrement_clamp") });
+		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("increment_wrap_depth_fail") });
+		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("decrement_wrap_depth_fail") });
+		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("increment_clamp_depth_fail") });
+		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("decrement_clamp_depth_fail") });
+		// Bitwise invert: flips all stencil bits (no wrap/clamp variant).
+		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("invert") });
+		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("invert_depth_fail") });
 		shader_modes[RSE::SHADER_SPATIAL].stencil_modes.push_back({ PNAME("compare"), { "always", "less", "equal", "less_or_equal", "greater", "not_equal", "greater_or_equal" } });
 	}
 

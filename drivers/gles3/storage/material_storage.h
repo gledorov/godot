@@ -307,6 +307,8 @@ struct SceneShaderData : public ShaderData {
 
 	StencilCompare stencil_compare;
 	uint32_t stencil_flags;
+	int stencil_pass_op; // RD::StencilOperation
+	int stencil_depth_fail_op; // RD::StencilOperation
 	int32_t stencil_reference;
 	bool stencil_enabled;
 

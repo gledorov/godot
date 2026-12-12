@@ -3431,13 +3431,26 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 					stencil_compare_mask = 255;
 				}
 
-				if (shader->stencil_flags & GLES3::SceneShaderData::STENCIL_FLAG_WRITE) {
-					stencil_op_dppass = GL_REPLACE;
+				auto rd_stencil_op_to_gl = [](int p_op) -> GLenum {
+					switch (p_op) {
+						case 1: return GL_ZERO; // STENCIL_OP_ZERO
+						case 2: return GL_REPLACE; // STENCIL_OP_REPLACE
+						case 3: return GL_INCR; // INCREMENT_AND_CLAMP
+						case 4: return GL_DECR; // DECREMENT_AND_CLAMP
+						case 5: return GL_INVERT; // INVERT
+						case 6: return GL_INCR_WRAP; // INCREMENT_AND_WRAP
+						case 7: return GL_DECR_WRAP; // DECREMENT_AND_WRAP
+						default: return GL_KEEP;
+					}
+				};
+
+				if (shader->stencil_pass_op != 0) {
+					stencil_op_dppass = rd_stencil_op_to_gl(shader->stencil_pass_op);
 					stencil_write_mask = 255;
 				}
 
-				if (shader->stencil_flags & GLES3::SceneShaderData::STENCIL_FLAG_WRITE_DEPTH_FAIL) {
-					stencil_op_dpfail = GL_REPLACE;
+				if (shader->stencil_depth_fail_op != 0) {
+					stencil_op_dpfail = rd_stencil_op_to_gl(shader->stencil_depth_fail_op);
 					stencil_write_mask = 255;
 				}
 

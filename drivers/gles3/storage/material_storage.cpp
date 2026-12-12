@@ -3038,8 +3038,8 @@ void SceneShaderData::set_code(const String &p_code) {
 	int depth_drawi = DEPTH_DRAW_OPAQUE;
 
 	int stencil_readi = 0;
-	int stencil_writei = 0;
-	int stencil_write_depth_faili = 0;
+	int stencil_pass_opi = 0;
+	int stencil_depth_fail_opi = 0;
 	int stencil_comparei = STENCIL_COMPARE_ALWAYS;
 	int stencil_referencei = -1;
 
@@ -3114,9 +3114,21 @@ void SceneShaderData::set_code(const String &p_code) {
 	actions.usage_flag_pointers["BONE_INDICES"] = &uses_bones;
 	actions.usage_flag_pointers["BONE_WEIGHTS"] = &uses_weights;
 
-	actions.stencil_mode_values["read"] = Pair<int *, int>(&stencil_readi, STENCIL_FLAG_READ);
-	actions.stencil_mode_values["write"] = Pair<int *, int>(&stencil_writei, STENCIL_FLAG_WRITE);
-	actions.stencil_mode_values["write_depth_fail"] = Pair<int *, int>(&stencil_write_depth_faili, STENCIL_FLAG_WRITE_DEPTH_FAIL);
+	actions.stencil_mode_values["read"] = Pair<int *, int>(&stencil_readi, 1);
+
+	actions.stencil_mode_values["write"] = Pair<int *, int>(&stencil_pass_opi, 2);
+	actions.stencil_mode_values["increment_wrap"] = Pair<int *, int>(&stencil_pass_opi, 6);
+	actions.stencil_mode_values["decrement_wrap"] = Pair<int *, int>(&stencil_pass_opi, 7);
+	actions.stencil_mode_values["increment_clamp"] = Pair<int *, int>(&stencil_pass_opi, 3);
+	actions.stencil_mode_values["decrement_clamp"] = Pair<int *, int>(&stencil_pass_opi, 4);
+	actions.stencil_mode_values["invert"] = Pair<int *, int>(&stencil_pass_opi, 5);
+
+	actions.stencil_mode_values["write_depth_fail"] = Pair<int *, int>(&stencil_depth_fail_opi, 2);
+	actions.stencil_mode_values["increment_wrap_depth_fail"] = Pair<int *, int>(&stencil_depth_fail_opi, 6);
+	actions.stencil_mode_values["decrement_wrap_depth_fail"] = Pair<int *, int>(&stencil_depth_fail_opi, 7);
+	actions.stencil_mode_values["increment_clamp_depth_fail"] = Pair<int *, int>(&stencil_depth_fail_opi, 3);
+	actions.stencil_mode_values["decrement_clamp_depth_fail"] = Pair<int *, int>(&stencil_depth_fail_opi, 4);
+	actions.stencil_mode_values["invert_depth_fail"] = Pair<int *, int>(&stencil_depth_fail_opi, 5);
 
 	actions.stencil_mode_values["compare_less"] = Pair<int *, int>(&stencil_comparei, STENCIL_COMPARE_LESS);
 	actions.stencil_mode_values["compare_equal"] = Pair<int *, int>(&stencil_comparei, STENCIL_COMPARE_EQUAL);
@@ -3169,7 +3181,9 @@ void SceneShaderData::set_code(const String &p_code) {
 	uses_fragment_time = gen_code.uses_fragment_time;
 
 	stencil_enabled = stencil_referencei != -1;
-	stencil_flags = stencil_readi | stencil_writei | stencil_write_depth_faili;
+	stencil_flags = stencil_readi ? STENCIL_FLAG_READ : 0;
+	stencil_pass_op = stencil_pass_opi;
+	stencil_depth_fail_op = stencil_depth_fail_opi;
 	stencil_compare = StencilCompare(stencil_comparei);
 	stencil_reference = stencil_referencei;
 

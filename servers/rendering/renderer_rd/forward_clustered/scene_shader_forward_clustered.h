@@ -275,6 +275,8 @@ public:
 
 		bool stencil_enabled = false;
 		uint32_t stencil_flags = 0;
+		int stencil_pass_op = 0; // RD::StencilOperation
+		int stencil_depth_fail_op = 0; // RD::StencilOperation
 		StencilCompare stencil_compare = STENCIL_COMPARE_LESS;
 		uint32_t stencil_reference = 0;
 
