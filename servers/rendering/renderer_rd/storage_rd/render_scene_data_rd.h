@@ -46,6 +46,8 @@ public:
 	Projection cam_projection;
 	Vector2 taa_jitter;
 	float taa_frame_count = 0.0f;
+	bool force_clear_color = false;
+	bool skip_tonemap = false;
 	uint32_t camera_visible_layers;
 	bool cam_orthogonal = false;
 	bool flip_y = false;

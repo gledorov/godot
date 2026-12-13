@@ -413,6 +413,9 @@ public:
 		RID skeleton;
 		RID material_override;
 		RID material_overlay;
+		RID portal_target;
+		RID portal_shader;
+		RID portal_default_material;
 
 		RID mesh_instance; //only used for meshes and when skeleton/blendshapes exist
 
@@ -1015,6 +1018,40 @@ public:
 	RendererSceneRender::RenderSDFGIData render_sdfgi_data[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
 	RendererSceneRender::RenderSDFGIUpdateData sdfgi_update_data;
 
+	struct PortalRenderTarget {
+		RID render_target;
+		Ref<RenderSceneBuffers> render_buffers;
+		Size2i size;
+		RSE::ViewportMSAA msaa_3d = RSE::VIEWPORT_MSAA_DISABLED;
+	};
+
+	struct PortalRenderViews {
+		PortalRenderTarget views[RendererSceneRender::MAX_RENDER_VIEWS];
+		RID material;
+		RID eye_materials[RendererSceneRender::MAX_RENDER_VIEWS];
+		uint32_t last_active_frame = 0;
+	};
+
+	struct PortalRenderContext {
+		HashMap<RID, PortalRenderViews> portal_views;
+		HashMap<RID, PortalRenderContext> child_contexts;
+		HashSet<RID> active_portals;
+		HashSet<RID> active_children;
+	};
+
+	struct PortalMaterialState {
+		RID portal;
+		RID material_override;
+	};
+
+	HashMap<RID, PortalRenderContext> portal_render_views;
+	void _free_portal_render_views(RID p_portal, PortalRenderViews &p_views);
+	void _free_portal_render_context(PortalRenderContext &p_context, RID p_portal = RID());
+	void _reset_portal_render_context(PortalRenderContext &p_context);
+	void _prune_portal_render_context(PortalRenderContext &p_context, bool p_cache_inactive_views = false);
+	bool _portal_ensure_render_target(PortalRenderTarget &r_view, Size2i p_size, RSE::ViewportMSAA p_msaa_3d);
+	Vector<PortalMaterialState> _render_portal_view_context(const RendererSceneRender::CameraData &p_camera_data, const LocalVector<Projection> &p_base_projections, RID p_camera, RID p_scenario, RID p_shadow_atlas, Size2i p_viewport_size, RSE::ViewportMSAA p_msaa_3d, float p_screen_mesh_lod_threshold, float p_window_output_max_value, int p_eye_index, int p_depth, int &r_render_budget, PortalRenderContext &r_context);
+
 	uint32_t thread_cull_threshold = 200;
 
 	mutable RID_Owner<Instance, true> instance_owner{ 65536, 4194304 };
@@ -1072,6 +1109,7 @@ public:
 	virtual void instance_geometry_get_shader_parameter_list(RID p_instance, List<PropertyInfo> *p_parameters) const;
 	virtual Variant instance_geometry_get_shader_parameter(RID p_instance, const StringName &p_parameter) const;
 	virtual Variant instance_geometry_get_shader_parameter_default_value(RID p_instance, const StringName &p_parameter) const;
+	virtual void instance_geometry_set_portal(RID p_instance, RID p_target, RID p_shader);
 
 	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation);
 	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source);
@@ -1084,7 +1122,7 @@ public:
 
 	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect);
 
-	_FORCE_INLINE_ bool _light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers = 0xFFFFFF);
+	_FORCE_INLINE_ bool _light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers, bool p_use_tight_shadow_culling);
 
 	RID _render_get_environment(RID p_camera, RID p_scenario);
 	RID _render_get_compositor(RID p_camera, RID p_scenario);
@@ -1151,6 +1189,7 @@ public:
 		const RendererSceneOcclusionCull::HZBuffer *occlusion_buffer;
 		const Projection *camera_matrix;
 		uint64_t visibility_viewport_mask;
+		bool use_tight_shadow_culling;
 	};
 
 	void _scene_cull_threaded(uint32_t p_thread, CullData *cull_data);
@@ -1160,7 +1199,8 @@ public:
 
 	bool _render_reflection_probe_step(Instance *p_instance, int p_step);
 
-	void _render_scene(const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, RID p_force_camera_attributes, RID p_compositor, uint32_t p_visible_layers, RID p_scenario, RID p_viewport, RID p_shadow_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, float p_window_output_max_value, bool p_using_shadows = true, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
+	void _render_scene(const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, RID p_force_camera_attributes, RID p_compositor, uint32_t p_visible_layers, RID p_scenario, RID p_viewport, RID p_shadow_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, float p_window_output_max_value, bool p_using_shadows = true, RenderingServerTypes::RenderInfo *r_render_info = nullptr, const Projection *p_light_culling_projection = nullptr, bool p_use_tight_shadow_culling = true);
+	void _render_portal_views(const RendererSceneRender::CameraData &p_camera_data, RID p_camera, RID p_scenario, RID p_viewport, Size2 p_viewport_size, RSE::ViewportMSAA p_msaa_3d, RID p_shadow_atlas, float p_screen_mesh_lod_threshold, float p_window_output_max_value);
 	void render_empty_scene(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, RID p_shadow_atlas, float p_window_output_max_value);
 
 	void render_camera(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_camera, RID p_scenario, RID p_viewport, Size2 p_viewport_size, uint32_t p_jitter_phase_count, float p_screen_mesh_lod_threshold, RID p_shadow_atlas, float p_window_output_max_value, RenderingServerTypes::RenderInfo *r_render_info = nullptr);

@@ -1934,6 +1934,15 @@
 				Sets the level of detail bias to use when rendering the specified 3D geometry instance. Higher values result in higher detail from further away. Equivalent to [member GeometryInstance3D.lod_bias].
 			</description>
 		</method>
+		<method name="instance_geometry_set_portal">
+			<return type="void" />
+			<param index="0" name="instance" type="RID" />
+			<param index="1" name="target" type="RID" />
+			<param index="2" name="shader" type="RID" />
+			<description>
+				Configures a 3D geometry instance as a portal surface and sets its destination instance and shader. This method is intended for engine use; use [Portal3D] in scene code.
+			</description>
+		</method>
 		<method name="instance_geometry_set_material_overlay">
 			<return type="void" />
 			<param index="0" name="instance" type="RID" />

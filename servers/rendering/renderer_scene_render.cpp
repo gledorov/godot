@@ -35,7 +35,7 @@
 /////////////////////////////////////////////////////////////////////////////
 // CameraData
 
-void RendererSceneRender::CameraData::set_camera(const Transform3D p_transform, const Projection p_projection, bool p_is_orthogonal, bool p_vaspect, const Vector2 &p_taa_jitter, float p_taa_frame_count, uint32_t p_visible_layers) {
+void RendererSceneRender::CameraData::set_camera(const Transform3D p_transform, const Projection p_projection, bool p_is_orthogonal, bool p_vaspect, const Vector2 &p_taa_jitter, float p_taa_frame_count, uint32_t p_visible_layers, bool p_force_clear_color, bool p_skip_tonemap) {
 	view_count = 1;
 	is_orthogonal = p_is_orthogonal;
 	vaspect = p_vaspect;
@@ -48,6 +48,8 @@ void RendererSceneRender::CameraData::set_camera(const Transform3D p_transform, 
 	view_projection[0] = p_projection;
 	taa_jitter = p_taa_jitter;
 	taa_frame_count = p_taa_frame_count;
+	force_clear_color = p_force_clear_color;
+	skip_tonemap = p_skip_tonemap;
 }
 
 void RendererSceneRender::CameraData::set_multiview_camera(const Transform3D &p_transform, const LocalVector<Transform3D> &p_offsets, const LocalVector<Projection> &p_projections, bool p_is_orthogonal, bool p_vaspect, uint32_t p_visible_layers) {
@@ -58,6 +60,8 @@ void RendererSceneRender::CameraData::set_multiview_camera(const Transform3D &p_
 	view_count = p_projections.size();
 	is_orthogonal = p_is_orthogonal;
 	vaspect = p_vaspect;
+	force_clear_color = false;
+	skip_tonemap = false;
 
 	main_transform = p_transform;
 	main_projection = Projection::create_combined_projection(p_transform, p_projections[0], p_offsets[0], p_projections[1], p_offsets[1]);

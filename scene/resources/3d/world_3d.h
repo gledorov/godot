@@ -49,6 +49,9 @@ class World3D : public Resource {
 private:
 	RID scenario;
 	mutable RID space;
+#ifndef PHYSICS_3D_DISABLED
+	PhysicsDirectSpaceState3D *direct_space_state = nullptr;
+#endif // PHYSICS_3D_DISABLED
 #ifndef NAVIGATION_3D_DISABLED
 	mutable RID navigation_map;
 #endif // NAVIGATION_3D_DISABLED

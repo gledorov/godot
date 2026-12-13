@@ -1142,12 +1142,12 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 				draw_sky = !p_render_data->transparent_bg;
 			} break;
 			case RSE::ENV_BG_CANVAS: {
-				if (rb_data.is_valid()) {
+				if (rb_data.is_valid() && !p_render_data->scene_data->force_clear_color) {
 					copy_canvas = true;
 				}
 			} break;
 			case RSE::ENV_BG_KEEP: {
-				load_color = true;
+				load_color = !p_render_data->scene_data->force_clear_color;
 			} break;
 			case RSE::ENV_BG_CAMERA_FEED: {
 			} break;

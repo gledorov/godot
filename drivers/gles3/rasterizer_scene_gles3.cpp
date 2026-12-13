@@ -2484,6 +2484,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	RenderDataGLES3 render_data;
 	{
 		render_data.render_buffers = rb;
+		render_data.force_clear_color = p_camera_data->force_clear_color;
 
 		if (rt) {
 			render_data.transparent_bg = rt->is_transparent;
@@ -2674,16 +2675,16 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 				draw_sky = !render_data.transparent_bg;
 			} break;
 			case RSE::ENV_BG_CANVAS: {
-				draw_canvas = true;
+				draw_canvas = !render_data.force_clear_color;
 				apply_canvas_bg_exposure = !Math::is_equal_approx(tonemap_ubo.exposure, 1.0f);
 			} break;
 			case RSE::ENV_BG_KEEP: {
-				keep_color = true;
+				keep_color = !render_data.force_clear_color;
 			} break;
 			case RSE::ENV_BG_CAMERA_FEED: {
 				camera_feed_id = environment_get_camera_feed_id(render_data.environment);
 				draw_feed = true;
-				keep_color = true;
+				keep_color = !render_data.force_clear_color;
 			} break;
 			default: {
 			}

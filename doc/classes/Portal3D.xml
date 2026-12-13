@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Portal3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Renders a view through a linked portal and tracks objects crossing its aperture.
+	</brief_description>
+	<description>
+		[Portal3D] is the visual and bookkeeping half of a portal pair. Set [member destination] on two portals to point at each other. The portal draws its quad through a [RenderingServer] geometry instance and shows the scene as seen from the camera transformed through the destination. [member size] is synchronized between the two portals.
+		The node tracks every body and area that crosses the aperture. By default it also creates a [PortalPhysics3D] child that transports them; set [member physics_enabled] to [code]false[/code] to provide a custom physics mediator instead.
+		Physics ray queries that go through [method World3D.get_direct_space_state] continue through the aperture, so [RayCast3D] and script ray queries see the linked side.
+		Portal views are rendered recursively up to an internal depth limit and once per viewport and eye.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_traveler_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of objects currently tracked while crossing this portal.
+			</description>
+		</method>
+		<method name="has_traveler" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="id" type="int" />
+			<description>
+				Returns [code]true[/code] if the object with the given instance ID is currently tracked by this portal.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="collision_mask" type="int" setter="set_collision_mask" getter="get_collision_mask" default="4294967295">
+			The physics layers detected by the built-in [PortalPhysics3D] mediator.
+		</member>
+		<member name="destination" type="NodePath" setter="set_destination" getter="get_destination" default="NodePath(&quot;&quot;)">
+			The other [Portal3D] that this portal looks through. A portal cannot be its own destination.
+		</member>
+		<member name="physics_enabled" type="bool" setter="set_physics_enabled" getter="is_physics_enabled" default="true">
+			If [code]true[/code], the portal creates and enables a built-in [PortalPhysics3D] child. Disable it when adding a custom physics mediator.
+		</member>
+		<member name="size" type="Vector2" setter="set_size" getter="get_size" default="Vector2(2, 2)">
+			The width and height of the portal aperture. The size is synchronized with the destination portal.
+		</member>
+	</members>
+</class>

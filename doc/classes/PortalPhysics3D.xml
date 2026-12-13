@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="PortalPhysics3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Detects objects crossing a Portal3D and applies the portal transform to them.
+	</brief_description>
+	<description>
+		[PortalPhysics3D] is the physics mediator for a [Portal3D]. It keeps a sensor slab on the portal plane, watches which bodies and areas enter it, and asks the portal whether a crossing happened. On a crossing, the body or area is moved to the destination portal and its linear and angular velocities are rotated by the same mapping.
+		[Portal3D] creates this node automatically. Keeping it separate lets the visual portal work without physics, and lets the transport policy be enabled, disabled, or replaced independently.
+		The sensor is deep along the portal normal so fast objects cannot skip it between physics ticks; crossings are still detected exactly at the portal plane. This node teleports objects. Duplicating collision shapes on both sides of a portal is not implemented yet; ray queries already continue through the portal via [Portal3D].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="collision_mask" type="int" setter="set_collision_mask" getter="get_collision_mask" default="4294967295">
+			The physics layers whose bodies and areas are detected by the portal sensor.
+		</member>
+		<member name="detection_depth" type="float" setter="set_detection_depth" getter="get_detection_depth" default="16.0">
+			Half-depth of the sensor slab along the portal normal. Increase it for extremely fast travelers.
+		</member>
+		<member name="enabled" type="bool" setter="set_enabled" getter="is_enabled" default="true">
+			If [code]true[/code], objects crossing the portal are transported.
+		</member>
+		<member name="portal_path" type="NodePath" setter="set_portal_path" getter="get_portal_path" default="NodePath(&quot;&quot;)">
+			The [Portal3D] to mediate. When empty, the parent node is used if it is a [Portal3D].
+		</member>
+	</members>
+</class>

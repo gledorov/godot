@@ -740,7 +740,9 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 			scene_state.ubo.gi_upscale_for_msaa = true;
 		}
 
-		if (rd->has_custom_data(RB_SCOPE_FOG)) {
+		// Portal views skip main-view post-processing. Applying volumetric fog
+		// there is both doubled and distorted by the oblique projection.
+		if (rd->has_custom_data(RB_SCOPE_FOG) && !p_render_data->scene_data->skip_tonemap) {
 			Ref<RendererRD::Fog::VolumetricFog> fog = rd->get_custom_data(RB_SCOPE_FOG);
 
 			scene_state.ubo.volumetric_fog_enabled = true;
@@ -1755,7 +1757,9 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	if (rb_data.is_valid()) {
 		RENDER_TIMESTAMP("Update Volumetric Fog");
 		bool directional_shadows = RendererRD::LightStorage::get_singleton()->has_directional_shadows(directional_light_count);
-		_update_volumetric_fog(rb, p_render_data->environment, p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, p_render_data->scene_data->prev_cam_transform.affine_inverse(), p_render_data->shadow_atlas, directional_light_count, directional_shadows, positional_light_count, p_render_data->voxel_gi_count, *p_render_data->fog_volumes);
+		if (!p_render_data->scene_data->skip_tonemap) {
+			_update_volumetric_fog(rb, p_render_data->environment, p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, p_render_data->scene_data->prev_cam_transform.affine_inverse(), p_render_data->shadow_atlas, directional_light_count, directional_shadows, positional_light_count, p_render_data->voxel_gi_count, *p_render_data->fog_volumes);
+		}
 	}
 }
 
@@ -2096,7 +2100,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	float sky_luminance_multiplier = 1.0 / rb->get_luminance_multiplier();
 	float sky_brightness_multiplier = 1.0;
 
-	Color clear_color;
+	Color clear_color = p_default_bg_color;
 	bool load_color = false;
 
 	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW) {
@@ -2130,15 +2134,15 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				draw_sky = !p_render_data->transparent_bg;
 			} break;
 			case RSE::ENV_BG_CANVAS: {
-				if (!is_reflection_probe) {
+				if (!p_render_data->scene_data->force_clear_color && !is_reflection_probe) {
 					RID texture = RendererRD::TextureStorage::get_singleton()->render_target_get_rd_texture(rb->get_render_target());
 					bool convert_to_linear = !RendererRD::TextureStorage::get_singleton()->render_target_is_using_hdr(rb->get_render_target());
 					copy_effects->copy_to_fb_rect(texture, color_only_framebuffer, Rect2i(), false, false, false, false, RID(), false, false, convert_to_linear);
 				}
-				load_color = true;
+				load_color = !p_render_data->scene_data->force_clear_color;
 			} break;
 			case RSE::ENV_BG_KEEP: {
-				load_color = true;
+				load_color = !p_render_data->scene_data->force_clear_color;
 			} break;
 			case RSE::ENV_BG_CAMERA_FEED: {
 			} break;

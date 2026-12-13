@@ -108,6 +108,7 @@ public:
 	virtual ~RenderSceneBuffers() {}
 
 	virtual void configure(const RenderSceneBuffersConfiguration *p_config) = 0;
+	virtual RSE::ViewportMSAA get_msaa_3d() const { return RSE::VIEWPORT_MSAA_DISABLED; }
 
 	// for those settings that are unlikely to require buffers to be recreated, we'll add setters
 	virtual void set_fsr_sharpness(float p_fsr_sharpness) = 0;

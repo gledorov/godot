@@ -43,6 +43,7 @@
 
 #ifndef PHYSICS_3D_DISABLED
 #include "servers/physics_3d/physics_server_3d.h"
+#include "servers/physics_3d/portal_direct_space_state_3d.h"
 #endif // PHYSICS_3D_DISABLED
 
 void World3D::_register_camera(Camera3D *p_camera) {
@@ -154,7 +155,14 @@ Ref<Compositor> World3D::get_compositor() const {
 
 #ifndef PHYSICS_3D_DISABLED
 PhysicsDirectSpaceState3D *World3D::get_direct_space_state() {
-	return PhysicsServer3D::get_singleton()->space_get_direct_state(get_space());
+	if (!direct_space_state) {
+		PhysicsDirectSpaceState3D *base_state = PhysicsServer3D::get_singleton()->space_get_direct_state(get_space());
+		if (!base_state) {
+			return nullptr;
+		}
+		direct_space_state = memnew(PortalDirectSpaceState3D(base_state, get_space()));
+	}
+	return direct_space_state;
 }
 #endif // PHYSICS_3D_DISABLED
 
@@ -204,6 +212,10 @@ World3D::~World3D() {
 	RenderingServer::get_singleton()->free_rid(scenario);
 
 #ifndef PHYSICS_3D_DISABLED
+	if (direct_space_state) {
+		memdelete(direct_space_state);
+		direct_space_state = nullptr;
+	}
 	if (space.is_valid()) {
 		PhysicsServer3D::get_singleton()->free_rid(space);
 	}

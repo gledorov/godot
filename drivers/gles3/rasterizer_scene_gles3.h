@@ -102,6 +102,7 @@ enum SkyUniformLocation {
 struct RenderDataGLES3 {
 	Ref<RenderSceneBuffersGLES3> render_buffers;
 	bool transparent_bg = false;
+	bool force_clear_color = false;
 	Rect2i render_region;
 
 	Transform3D cam_transform;

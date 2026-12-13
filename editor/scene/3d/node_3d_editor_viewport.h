@@ -456,6 +456,8 @@ private:
 
 	// These allow tool scripts to set the 3D cursor location by updating the camera transform.
 	Transform3D last_camera_transform;
+	bool last_camera_transform_valid = false;
+	bool teleporting_camera = false;
 	bool _camera_moved_externally();
 	void _apply_camera_transform_to_cursor();
 

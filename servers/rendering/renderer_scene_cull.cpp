@@ -38,6 +38,7 @@
 #include "servers/rendering/rendering_light_culler.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_default.h"
+#include "servers/rendering/storage/render_scene_buffers.h"
 
 #ifndef XR_DISABLED
 #include "servers/xr/xr_interface.h"
@@ -61,6 +62,161 @@ static float get_halton_value(int p_index, int p_base) {
 	}
 	return r * 2.0f - 1.0f;
 }
+
+static Color _portal_debug_color(int p_depth) {
+	static const Color palette[] = {
+		Color(1.0, 1.0, 1.0), // Depth 0: main view.
+		Color(0.0, 1.0, 0.0), // Depth 1: working.
+		Color(0.0, 0.4, 1.0), // Depth 2.
+		Color(1.0, 1.0, 0.0), // Depth 3.
+		Color(0.0, 1.0, 1.0), // Depth 4.
+		Color(1.0, 0.0, 1.0), // Depth 5.
+		Color(1.0, 0.5, 0.0), // Depth 6.
+		Color(0.5, 0.0, 1.0), // Depth 7+.
+	};
+	return palette[CLAMP(p_depth, 0, 7)];
+}
+
+// p_state: 0 = rendered view, 1 = recursion fallback, 2 = hidden.
+static void _portal_set_debug(RID p_material, bool p_enabled, int p_depth, int p_state) {
+	RSG::material_storage->material_set_param(p_material, SNAME("portal_debug_mode"), p_enabled ? 1 : 0);
+	RSG::material_storage->material_set_param(p_material, SNAME("portal_debug_ring"), p_depth);
+	Color color;
+	if (!p_enabled) {
+		color = Color();
+	} else if (p_state == 0) {
+		color = _portal_debug_color(p_depth);
+	} else if (p_state == 1) {
+		color = Color(0.5, 0.0, 0.0);
+	} else {
+		color = Color(0.0, 0.0, 0.0);
+	}
+	RSG::material_storage->material_set_param(p_material, SNAME("portal_debug_color"), Vector3(color.r, color.g, color.b));
+}
+
+static bool _portal_projection_contains_point(const Projection &p_projection, const Transform3D &p_camera_transform, const Vector3 &p_world_point) {
+	const Vector3 view_point = p_camera_transform.affine_inverse().xform(p_world_point);
+	const Vector4 clip = p_projection.xform(Vector4(view_point.x, view_point.y, view_point.z, 1.0));
+	if (clip.w <= CMP_EPSILON) {
+		return false;
+	}
+	return Math::abs(clip.x) <= clip.w && Math::abs(clip.y) <= clip.w && clip.z >= -clip.w && clip.z <= clip.w;
+}
+
+static bool _portal_compute_screen_rect(const AABB &p_aabb, const Transform3D &p_camera_transform, const Projection &p_projection, const Size2i &p_viewport_size, Rect2i &r_pixel_rect, Vector4 &r_uv_rect) {
+	if (p_viewport_size.x <= 0 || p_viewport_size.y <= 0) {
+		return false;
+	}
+
+	real_t min_x = INFINITY, min_y = INFINITY, max_x = -INFINITY, max_y = -INFINITY;
+	for (int i = 0; i < 8; i++) {
+		const Vector3 world = p_camera_transform.affine_inverse().xform(p_aabb.get_endpoint(i));
+		const Vector4 clip = p_projection.xform(Vector4(world.x, world.y, world.z, 1.0));
+		if (clip.w <= CMP_EPSILON) {
+			// Part of the portal is behind the camera; the projected rectangle
+			// would wrap around and is not meaningful.
+			return false;
+		}
+		const real_t ndc_x = clip.x / clip.w;
+		const real_t ndc_y = clip.y / clip.w;
+		min_x = MIN(min_x, ndc_x);
+		max_x = MAX(max_x, ndc_x);
+		min_y = MIN(min_y, ndc_y);
+		max_y = MAX(max_y, ndc_y);
+	}
+
+	// NDC -> pixels (top-left origin).
+	const real_t pixel_left = (min_x * 0.5 + 0.5) * p_viewport_size.x;
+	const real_t pixel_right = (max_x * 0.5 + 0.5) * p_viewport_size.x;
+	const real_t pixel_top = (0.5 - max_y * 0.5) * p_viewport_size.y;
+	const real_t pixel_bottom = (0.5 - min_y * 0.5) * p_viewport_size.y;
+
+	const int margin = 2;
+	int left = CLAMP((int)Math::floor(pixel_left) - margin, 0, p_viewport_size.x);
+	int top = CLAMP((int)Math::floor(pixel_top) - margin, 0, p_viewport_size.y);
+	int right = CLAMP((int)Math::ceil(pixel_right) + margin, 0, p_viewport_size.x);
+	int bottom = CLAMP((int)Math::ceil(pixel_bottom) + margin, 0, p_viewport_size.y);
+
+	// Keep the window large enough that the windowed projection stays well
+	// conditioned, even when the portal is only a few pixels across.
+	const int min_size = 64;
+	if (right - left < min_size) {
+		const int center = (left + right) / 2;
+		left = CLAMP(center - min_size / 2, 0, p_viewport_size.x);
+		right = CLAMP(left + min_size, 0, p_viewport_size.x);
+		left = CLAMP(right - min_size, 0, p_viewport_size.x);
+	}
+	if (bottom - top < min_size) {
+		const int center = (top + bottom) / 2;
+		top = CLAMP(center - min_size / 2, 0, p_viewport_size.y);
+		bottom = CLAMP(top + min_size, 0, p_viewport_size.y);
+		top = CLAMP(bottom - min_size, 0, p_viewport_size.y);
+	}
+
+	if (right <= left || bottom <= top) {
+		return false;
+	}
+
+	r_pixel_rect = Rect2i(left, top, right - left, bottom - top);
+	r_uv_rect = Vector4((real_t)left / p_viewport_size.x, (real_t)top / p_viewport_size.y, (real_t)(right - left) / p_viewport_size.x, (real_t)(bottom - top) / p_viewport_size.y);
+	return true;
+}
+
+static void _portal_apply_window(Projection &r_projection, const Rect2i &p_pixel_rect, const Size2i &p_viewport_size) {
+	const real_t ndc_left = (real_t)p_pixel_rect.position.x / p_viewport_size.x * 2.0 - 1.0;
+	const real_t ndc_right = (real_t)(p_pixel_rect.position.x + p_pixel_rect.size.x) / p_viewport_size.x * 2.0 - 1.0;
+	const real_t ndc_top = 1.0 - (real_t)p_pixel_rect.position.y / p_viewport_size.y * 2.0;
+	const real_t ndc_bottom = 1.0 - (real_t)(p_pixel_rect.position.y + p_pixel_rect.size.y) / p_viewport_size.y * 2.0;
+
+	const real_t center_x = (ndc_left + ndc_right) * 0.5;
+	const real_t center_y = (ndc_top + ndc_bottom) * 0.5;
+	const real_t scale_x = 2.0 / (ndc_right - ndc_left);
+	const real_t scale_y = 2.0 / (ndc_top - ndc_bottom);
+
+	// Pre-multiply the projection by a scale/offset in NDC space. In clip space
+	// that is row0' = sx * row0 - sx * cx * row3 (same for y).
+	for (int i = 0; i < 4; i++) {
+		const real_t w = r_projection.columns[i][3];
+		r_projection.columns[i][0] = scale_x * r_projection.columns[i][0] - scale_x * center_x * w;
+		r_projection.columns[i][1] = scale_y * r_projection.columns[i][1] - scale_y * center_y * w;
+	}
+}
+
+static bool _portal_set_oblique_near_plane(Projection &r_projection, const Plane &p_clip_plane) {
+	const Projection inverse_projection = r_projection.inverse();
+	real_t clip_plane_constant = -p_clip_plane.d;
+	Vector3 clip_plane_normal = p_clip_plane.normal;
+
+	real_t denominator = -INFINITY;
+	for (int x = -1; x <= 1; x += 2) {
+		for (int y = -1; y <= 1; y += 2) {
+			const Vector4 candidate = inverse_projection.xform(Vector4(x, y, 1.0, 1.0));
+			const real_t candidate_value = clip_plane_normal.dot(Vector3(candidate.x, candidate.y, candidate.z)) + clip_plane_constant * candidate.w;
+			if (Math::is_finite(candidate_value)) {
+				denominator = MAX(denominator, candidate_value);
+			}
+		}
+	}
+
+	const real_t corner_scale = MAX(Math::abs(denominator), 1.0);
+	if (!Math::is_finite(denominator) || denominator <= corner_scale * 1e-5) {
+		// The near-plane corners are on the clipped side, or the plane is
+		// almost parallel to the near plane. The oblique frustum would be
+		// degenerate, so let the caller clamp the near plane instead.
+		return false;
+	}
+
+	const Vector4 scaled_clip_plane(
+			clip_plane_normal.x * 2.0 / denominator,
+			clip_plane_normal.y * 2.0 / denominator,
+			clip_plane_normal.z * 2.0 / denominator,
+			clip_plane_constant * 2.0 / denominator);
+	for (int column = 0; column < 4; column++) {
+		r_projection.columns[column][2] = scaled_clip_plane[column] - r_projection.columns[column][3];
+	}
+	return true;
+}
+
 #endif // _3D_DISABLED
 
 /* EVENT QUEUING */
@@ -1602,6 +1758,20 @@ void RendererSceneCull::instance_geometry_set_shader_parameter(RID p_instance, c
 	instance->instance_uniforms.set(instance->self, p_parameter, p_value);
 }
 
+void RendererSceneCull::instance_geometry_set_portal(RID p_instance, RID p_target, RID p_shader) {
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(instance);
+
+	if (instance->portal_shader.is_null()) {
+		instance->portal_default_material = instance->material_override;
+	}
+	instance->portal_target = p_target;
+	instance->portal_shader = p_shader;
+	if (p_target.is_null() && instance->material_override != instance->portal_default_material) {
+		instance_geometry_set_material_override(p_instance, instance->portal_default_material);
+	}
+}
+
 Variant RendererSceneCull::instance_geometry_get_shader_parameter(RID p_instance, const StringName &p_parameter) const {
 	const Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL_V(instance, Variant());
@@ -2399,7 +2569,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	}
 }
 
-bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers) {
+bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers, bool p_use_tight_shadow_culling) {
 	InstanceLightData *light = static_cast<InstanceLightData *>(p_instance->base_data);
 
 	Transform3D light_transform = p_instance->transform;
@@ -2453,7 +2623,7 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 
 					RendererSceneRender::RenderShadowData &shadow_data = render_shadow_data[max_shadows_used++];
 
-					if (!light->is_shadow_update_full()) {
+					if (p_use_tight_shadow_culling && !light->is_shadow_update_full()) {
 						light_culler->cull_regular_light(instance_shadow_cull_result);
 					}
 
@@ -2537,7 +2707,7 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 
 					RendererSceneRender::RenderShadowData &shadow_data = render_shadow_data[max_shadows_used++];
 
-					if (!light->is_shadow_update_full()) {
+					if (p_use_tight_shadow_culling && !light->is_shadow_update_full()) {
 						light_culler->cull_regular_light(instance_shadow_cull_result);
 					}
 
@@ -2606,7 +2776,7 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 
 			RendererSceneRender::RenderShadowData &shadow_data = render_shadow_data[max_shadows_used++];
 
-			if (!light->is_shadow_update_full()) {
+			if (p_use_tight_shadow_culling && !light->is_shadow_update_full()) {
 				light_culler->cull_regular_light(instance_shadow_cull_result);
 			}
 
@@ -2673,7 +2843,7 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 
 			RendererSceneRender::RenderShadowData &shadow_data = render_shadow_data[max_shadows_used++];
 
-			if (!light->is_shadow_update_full()) {
+			if (p_use_tight_shadow_culling && !light->is_shadow_update_full()) {
 				light_culler->cull_regular_light(instance_shadow_cull_result);
 			}
 
@@ -2801,6 +2971,8 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 
 	RID environment = _render_get_environment(p_camera, p_scenario);
 	RID compositor = _render_get_compositor(p_camera, p_scenario);
+
+	_render_portal_views(camera_data, p_camera, p_scenario, p_viewport, p_viewport_size, p_render_buffers->get_msaa_3d(), p_shadow_atlas, p_screen_mesh_lod_threshold, p_window_output_max_value);
 
 	RENDER_TIMESTAMP("Update Occlusion Buffer")
 
@@ -3266,7 +3438,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 
 			for (uint32_t j = 0; j < cull_data.cull->shadow_count; j++) {
 				for (uint32_t k = 0; k < cull_data.cull->shadows[j].cascade_count; k++) {
-					if (!light_culler->cull_directional_light(cull_data.scenario->instance_aabbs[i], j, k)) { // pass the cascade index
+					if (cull_data.use_tight_shadow_culling && !light_culler->cull_directional_light(cull_data.scenario->instance_aabbs[i], j, k)) { // pass the cascade index
 						continue;
 					}
 					if (IN_FRUSTUM(cull_data.cull->shadows[j].cascades[k].frustum) && VIS_CHECK) {
@@ -3322,11 +3494,13 @@ void RendererSceneCull::_scene_particles_set_view_axis(RID p_particles, const Ve
 	RSG::particles_storage->particles_set_view_axis(p_particles, p_axis, p_up_axis);
 }
 
-void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, RID p_force_camera_attributes, RID p_compositor, uint32_t p_visible_layers, RID p_scenario, RID p_viewport, RID p_shadow_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, float p_window_output_max_value, bool p_using_shadows, RenderingServerTypes::RenderInfo *r_render_info) {
+void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, RID p_force_camera_attributes, RID p_compositor, uint32_t p_visible_layers, RID p_scenario, RID p_viewport, RID p_shadow_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, float p_window_output_max_value, bool p_using_shadows, RenderingServerTypes::RenderInfo *r_render_info, const Projection *p_light_culling_projection, bool p_use_tight_shadow_culling) {
 	Instance *render_reflection_probe = instance_owner.get_or_null(p_reflection_probe); //if null, not rendering to it
 
+	const Projection &light_culling_projection = p_light_culling_projection ? *p_light_culling_projection : p_camera_data->main_projection;
+
 	// Prepare the light - camera volume culling system.
-	light_culler->prepare_camera(p_camera_data->main_transform, p_camera_data->main_projection);
+	light_culler->prepare_camera(p_camera_data->main_transform, light_culling_projection);
 
 	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
 	Vector3 camera_position = p_camera_data->main_transform.origin;
@@ -3412,7 +3586,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		RSG::light_storage->set_directional_shadow_count(lights_with_shadow.size());
 
 		for (int i = 0; i < lights_with_shadow.size(); i++) {
-			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect);
+			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, light_culling_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect);
 		}
 	}
 
@@ -3459,6 +3633,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		cull_data.occlusion_buffer = RendererSceneOcclusionCull::get_singleton()->buffer_get_ptr(p_viewport);
 		cull_data.camera_matrix = &p_camera_data->main_projection;
 		cull_data.visibility_viewport_mask = scenario->viewport_visibility_masks.has(p_viewport) ? scenario->viewport_visibility_masks[p_viewport] : 0;
+		cull_data.use_tight_shadow_culling = p_use_tight_shadow_culling;
 #ifdef DEBUG_CULL_TIME
 		uint64_t time_from = OS::get_singleton()->get_ticks_usec();
 #endif
@@ -3539,11 +3714,11 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			{ //compute coverage
 
 				Transform3D cam_xf = p_camera_data->main_transform;
-				float zn = p_camera_data->main_projection.get_z_near();
+				float zn = light_culling_projection.get_z_near();
 				Plane p(-cam_xf.basis.get_column(2), cam_xf.origin + cam_xf.basis.get_column(2) * -zn); //camera near plane
 
 				// near plane half width and height
-				Vector2 vp_half_extents = p_camera_data->main_projection.get_viewport_half_extents();
+				Vector2 vp_half_extents = light_culling_projection.get_viewport_half_extents();
 
 				switch (RSG::light_storage->light_get_type(ins->base)) {
 					case RSE::LIGHT_OMNI: {
@@ -3660,7 +3835,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			if (redraw && max_shadows_used < MAX_UPDATE_SHADOWS) {
 				//must redraw!
 				RENDER_TIMESTAMP("> Render Light3D " + itos(i));
-				if (_light_instance_update_shadow(ins, p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect, p_shadow_atlas, scenario, p_screen_mesh_lod_threshold, p_visible_layers)) {
+				if (_light_instance_update_shadow(ins, p_camera_data->main_transform, light_culling_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect, p_shadow_atlas, scenario, p_screen_mesh_lod_threshold, p_visible_layers, p_use_tight_shadow_culling)) {
 					light->make_shadow_dirty();
 				}
 				RENDER_TIMESTAMP("< Render Light3D " + itos(i));
@@ -3780,6 +3955,437 @@ RID RendererSceneCull::_render_get_compositor(RID p_camera, RID p_scenario) {
 	}
 
 	return RID();
+}
+
+void RendererSceneCull::_free_portal_render_views(RID p_portal, PortalRenderViews &p_views) {
+	Instance *portal = instance_owner.get_or_null(p_portal);
+	bool owns_material_override = portal && portal->material_override == p_views.material;
+	for (RID &material : p_views.eye_materials) {
+		owns_material_override |= portal && portal->material_override == material;
+	}
+	if (owns_material_override) {
+		instance_geometry_set_material_override(portal->self, portal->portal_default_material);
+	}
+
+	if (p_views.material.is_valid()) {
+		RSG::material_storage->material_free(p_views.material);
+		p_views.material = RID();
+	}
+	for (RID &material : p_views.eye_materials) {
+		if (material.is_valid()) {
+			RSG::material_storage->material_free(material);
+			material = RID();
+		}
+	}
+
+	for (PortalRenderTarget &view : p_views.views) {
+		if (view.render_target.is_valid()) {
+			RSG::texture_storage->render_target_free(view.render_target);
+			view.render_target = RID();
+		}
+		view.render_buffers.unref();
+		view.size = Size2i();
+	}
+}
+
+void RendererSceneCull::_free_portal_render_context(PortalRenderContext &p_context, RID p_portal) {
+	if (!p_portal.is_valid()) {
+		for (KeyValue<RID, PortalRenderViews> &E : p_context.portal_views) {
+			_free_portal_render_views(E.key, E.value);
+		}
+		p_context.portal_views.clear();
+		for (KeyValue<RID, PortalRenderContext> &E : p_context.child_contexts) {
+			_free_portal_render_context(E.value);
+		}
+		p_context.child_contexts.clear();
+		return;
+	}
+
+	PortalRenderViews *views = p_context.portal_views.getptr(p_portal);
+	if (views) {
+		_free_portal_render_views(p_portal, *views);
+		p_context.portal_views.erase(p_portal);
+	}
+	PortalRenderContext *child_context = p_context.child_contexts.getptr(p_portal);
+	if (child_context) {
+		_free_portal_render_context(*child_context);
+		p_context.child_contexts.erase(p_portal);
+	}
+	for (KeyValue<RID, PortalRenderContext> &E : p_context.child_contexts) {
+		_free_portal_render_context(E.value, p_portal);
+	}
+}
+
+void RendererSceneCull::_reset_portal_render_context(PortalRenderContext &p_context) {
+	p_context.active_portals.clear();
+	p_context.active_children.clear();
+	for (KeyValue<RID, PortalRenderContext> &E : p_context.child_contexts) {
+		_reset_portal_render_context(E.value);
+	}
+}
+
+static constexpr uint32_t PORTAL_RENDER_CONTEXT_CACHE_FRAMES = 120;
+
+void RendererSceneCull::_prune_portal_render_context(PortalRenderContext &p_context, bool p_cache_inactive_views) {
+	const uint32_t frame = Engine::get_singleton()->get_frames_drawn();
+	Vector<RID> stale_portals;
+	for (const KeyValue<RID, PortalRenderViews> &E : p_context.portal_views) {
+		if (!p_context.active_portals.has(E.key) && (!p_cache_inactive_views || frame - E.value.last_active_frame > PORTAL_RENDER_CONTEXT_CACHE_FRAMES)) {
+			stale_portals.push_back(E.key);
+		}
+	}
+	for (RID portal : stale_portals) {
+		_free_portal_render_views(portal, p_context.portal_views[portal]);
+		p_context.portal_views.erase(portal);
+	}
+
+	Vector<RID> stale_children;
+	for (const KeyValue<RID, PortalRenderContext> &E : p_context.child_contexts) {
+		if (!p_context.active_children.has(E.key)) {
+			stale_children.push_back(E.key);
+		}
+	}
+	for (RID portal : stale_children) {
+		_free_portal_render_context(p_context.child_contexts[portal]);
+		p_context.child_contexts.erase(portal);
+	}
+	for (KeyValue<RID, PortalRenderContext> &E : p_context.child_contexts) {
+		_prune_portal_render_context(E.value, false);
+	}
+
+	p_context.active_portals.clear();
+	p_context.active_children.clear();
+}
+
+bool RendererSceneCull::_portal_ensure_render_target(PortalRenderTarget &r_view, Size2i p_size, RSE::ViewportMSAA p_msaa_3d) {
+	if (r_view.render_target.is_valid() && r_view.render_buffers.is_valid() && r_view.size == p_size && r_view.msaa_3d == p_msaa_3d) {
+		return true;
+	}
+	r_view.render_buffers.unref();
+	if (r_view.render_target.is_valid()) {
+		RSG::texture_storage->render_target_free(r_view.render_target);
+	}
+	r_view.size = Size2i();
+	r_view.msaa_3d = RSE::VIEWPORT_MSAA_DISABLED;
+	r_view.render_target = RSG::texture_storage->render_target_create();
+	ERR_FAIL_COND_V_MSG(r_view.render_target.is_null(), false, "Failed to allocate a portal render target.");
+	// Keep the portal image linear; the main view tonemaps it once.
+	RSG::texture_storage->render_target_set_use_hdr(r_view.render_target, true);
+	r_view.size = p_size;
+	r_view.msaa_3d = p_msaa_3d;
+	RSG::texture_storage->render_target_set_size(r_view.render_target, r_view.size.x, r_view.size.y, 1);
+	r_view.render_buffers = scene_render->render_buffers_create();
+	if (r_view.render_buffers.is_null()) {
+		RSG::texture_storage->render_target_free(r_view.render_target);
+		r_view.render_target = RID();
+		r_view.size = Size2i();
+		r_view.msaa_3d = RSE::VIEWPORT_MSAA_DISABLED;
+		ERR_FAIL_V_MSG(false, "Failed to allocate portal render buffers.");
+	}
+
+	Ref<RenderSceneBuffersConfiguration> config;
+	config.instantiate();
+	config->set_render_target(r_view.render_target);
+	config->set_internal_size(r_view.size);
+	config->set_target_size(r_view.size);
+	config->set_view_count(1);
+	config->set_msaa_3d(p_msaa_3d);
+	// Portal views have no stable TAA history (the virtual camera jumps with
+	// every portal crossing), so temporal accumulation there only smears.
+	config->set_use_taa(false);
+	r_view.render_buffers->configure(config.ptr());
+	return true;
+}
+
+static constexpr int PORTAL_RENDER_BUDGET = 16;
+
+Vector<RendererSceneCull::PortalMaterialState> RendererSceneCull::_render_portal_view_context(const RendererSceneRender::CameraData &p_camera_data, const LocalVector<Projection> &p_base_projections, RID p_camera, RID p_scenario, RID p_shadow_atlas, Size2i p_viewport_size, RSE::ViewportMSAA p_msaa_3d, float p_screen_mesh_lod_threshold, float p_window_output_max_value, int p_eye_index, int p_depth, int &r_render_budget, PortalRenderContext &r_context) {
+	Vector<PortalMaterialState> previous_materials;
+	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
+	Camera *camera = camera_owner.get_or_null(p_camera);
+	if (!scenario || !camera || p_eye_index < 0 || p_eye_index >= (int)RendererSceneRender::MAX_RENDER_VIEWS || p_eye_index >= (int)p_base_projections.size()) {
+		return previous_materials;
+	}
+	const Vector<Plane> frustum_planes = p_camera_data.main_projection.get_projection_planes(p_camera_data.main_transform);
+	const Vector<Vector3> frustum_points = Geometry3D::compute_convex_mesh_points(frustum_planes.ptr(), frustum_planes.size());
+	const bool debug_colors = (bool)ProjectSettings::get_singleton()->get_setting("rendering/portals/debug_colors", false);
+	bool materials_changed = false;
+
+	SelfList<Instance> *entry = scenario->instances.first();
+	while (entry) {
+		Instance *portal = entry->self();
+		entry = entry->next();
+
+		if (!portal->visible || !(portal->layer_mask & p_camera_data.visible_layers) || !portal->portal_shader.is_valid()) {
+			continue;
+		}
+
+		// The setting counts recursive bounces: 0 means the classic single
+		// portal view with nested portals hidden.
+		const int max_recursion = (int)ProjectSettings::get_singleton()->get_setting("rendering/portals/max_recursion_depth", 0);
+		const int max_depth = max_recursion + 1;
+		Instance *destination = portal->portal_target.is_valid() ? instance_owner.get_or_null(portal->portal_target) : nullptr;
+		const bool can_render = destination && destination != portal && destination->scenario;
+
+		// At the recursion limit, when the budget is exhausted, or when there is
+		// no usable destination, the surface must not show a stale view. At the
+		// limit it becomes a dark tunnel end; otherwise it is hidden entirely.
+		const bool limit_reached = p_depth >= max_depth || r_render_budget <= 0;
+		// One level deep, hiding the destination is correct: the scene behind it
+		// is exactly what should show through. Deeper in a recursive tunnel a
+		// hole would expose the clear color, so end it with a dark surface.
+		const bool use_fallback = limit_reached && p_depth >= 2;
+		if (limit_reached || !can_render) {
+			PortalRenderViews &portal_views = r_context.portal_views[portal->self];
+			if (portal_views.eye_materials[p_eye_index].is_null()) {
+				portal_views.eye_materials[p_eye_index] = RSG::material_storage->material_allocate();
+				RSG::material_storage->material_initialize(portal_views.eye_materials[p_eye_index]);
+				RSG::material_storage->material_set_shader(portal_views.eye_materials[p_eye_index], portal->portal_shader);
+			}
+			RSG::material_storage->material_set_param(portal_views.eye_materials[p_eye_index], SNAME("portal_view_fallback"), use_fallback);
+			RSG::material_storage->material_set_param(portal_views.eye_materials[p_eye_index], SNAME("portal_view_enabled"), use_fallback);
+			_portal_set_debug(portal_views.eye_materials[p_eye_index], debug_colors, p_depth, use_fallback ? 1 : 2);
+			const RID eye_material = portal_views.eye_materials[p_eye_index];
+			if (portal->material_override != eye_material) {
+				previous_materials.push_back({ portal->self, portal->material_override });
+				instance_geometry_set_material_override(portal->self, eye_material);
+				materials_changed = true;
+			}
+			continue;
+		}
+		if (!portal->transformed_aabb.intersects_convex_shape(frustum_planes.ptr(), frustum_planes.size(), frustum_points.ptr(), frustum_points.size())) {
+			continue;
+		}
+
+		const RID portal_rid = portal->self;
+		r_context.active_portals.insert(portal_rid);
+		PortalRenderViews &portal_views = r_context.portal_views[portal_rid];
+		portal_views.last_active_frame = Engine::get_singleton()->get_frames_drawn();
+		if (portal_views.material.is_null()) {
+			portal_views.material = RSG::material_storage->material_allocate();
+			RSG::material_storage->material_initialize(portal_views.material);
+			RSG::material_storage->material_set_shader(portal_views.material, portal->portal_shader);
+		}
+		if (portal_views.eye_materials[p_eye_index].is_null()) {
+			portal_views.eye_materials[p_eye_index] = RSG::material_storage->material_allocate();
+			RSG::material_storage->material_initialize(portal_views.eye_materials[p_eye_index]);
+			RSG::material_storage->material_set_shader(portal_views.eye_materials[p_eye_index], portal->portal_shader);
+		}
+
+		Transform3D source_portal_transform = portal->transform.orthonormalized();
+		Transform3D destination_portal_transform = destination->transform.orthonormalized();
+		// The portal frames are identified directly (no orientation flip), so
+		// the virtual camera is the main camera mapped through the pair.
+		Transform3D portal_camera_transform = destination_portal_transform * source_portal_transform.affine_inverse() * p_camera_data.main_transform;
+		const Vector3 destination_plane_point = destination->transform.origin;
+		Vector3 clip_plane_normal = destination_portal_transform.basis.get_column(2);
+		if (destination_portal_transform.affine_inverse().xform(portal_camera_transform.origin).z >= 0.0) {
+			clip_plane_normal = -clip_plane_normal;
+		}
+		Plane clip_plane_world(clip_plane_normal, destination_plane_point);
+		// Pull the near plane a hair toward the camera. The destination quad
+		// lies exactly on the portal plane, and a zero-thickness AABB exactly on
+		// a frustum plane gets culled, which would break recursion.
+		clip_plane_world.d -= 0.01;
+		Plane clip_plane_view = portal_camera_transform.affine_inverse().xform(clip_plane_world);
+		clip_plane_view.normalize();
+
+		const Vector3 view_forward = -portal_camera_transform.basis.get_column(2);
+		const real_t plane_distance = (destination_plane_point - portal_camera_transform.origin).dot(view_forward);
+		const Vector3 beyond_portal_point = destination_plane_point + view_forward * 2.5;
+
+		// Size the view to the portal's screen-space footprint. The projection
+		// is windowed to the same rectangle, so sampling stays aligned while a
+		// small portal costs proportionally fewer pixels.
+		const bool dynamic_resolution = (bool)ProjectSettings::get_singleton()->get_setting("rendering/portals/dynamic_resolution", true);
+		const real_t resolution_scale = CLAMP((real_t)ProjectSettings::get_singleton()->get_setting("rendering/portals/resolution_scale", 1.0), 0.125, 1.0);
+		const Size2i viewport_size(p_viewport_size);
+		Rect2i portal_pixel_rect(0, 0, viewport_size.x, viewport_size.y);
+		Vector4 portal_uv_rect(0.0, 0.0, 1.0, 1.0);
+		Projection base_projection = p_camera_data.main_projection;
+		if (dynamic_resolution && _portal_compute_screen_rect(portal->transformed_aabb, p_camera_data.main_transform, base_projection, viewport_size, portal_pixel_rect, portal_uv_rect)) {
+			_portal_apply_window(base_projection, portal_pixel_rect, viewport_size);
+		} else {
+			portal_pixel_rect = Rect2i(0, 0, viewport_size.x, viewport_size.y);
+			portal_uv_rect = Vector4(0.0, 0.0, 1.0, 1.0);
+		}
+		Size2i render_size(MAX(1, (int)(portal_pixel_rect.size.x * resolution_scale)), MAX(1, (int)(portal_pixel_rect.size.y * resolution_scale)));
+		if (resolution_scale < 1.0) {
+			// Quantize only when downscaling: the window changes every frame
+			// while the camera moves, and reallocating a render target every
+			// frame is expensive. At scale 1 an exact 1:1 size lets nearest
+			// filtering hit texel centers.
+			const int size_bucket = 64;
+			render_size.x = MIN(viewport_size.x, ((render_size.x + size_bucket - 1) / size_bucket) * size_bucket);
+			render_size.y = MIN(viewport_size.y, ((render_size.y + size_bucket - 1) / size_bucket) * size_bucket);
+		}
+
+		Projection portal_projection = base_projection;
+		// The oblique near-plane math assumes a perspective frustum. In an
+		// orthogonal view (common in the 3D editor) leave the projection alone
+		// rather than corrupting it.
+		if (!p_camera_data.is_orthogonal) {
+			if (dynamic_resolution) {
+				Projection windowed_oblique = base_projection;
+				if (_portal_set_oblique_near_plane(windowed_oblique, clip_plane_view)) {
+					portal_projection = windowed_oblique;
+				}
+			} else {
+			const bool oblique_ok = _portal_set_oblique_near_plane(portal_projection, clip_plane_view);
+			const bool contains = _portal_projection_contains_point(portal_projection, portal_camera_transform, beyond_portal_point);
+			const bool leaks = _portal_projection_contains_point(portal_projection, portal_camera_transform, destination_plane_point - view_forward * 0.1);
+			if (!oblique_ok || !contains || leaks) {
+				// The oblique frustum degenerates when the portal is almost edge-on
+				// or very close to the camera. Clamping the near plane to the portal
+				// distance is stable and still removes geometry on the near side.
+				if (plane_distance > base_projection.get_z_near() * 1.01 && plane_distance < base_projection.get_z_far() * 0.99) {
+					portal_projection = base_projection;
+					portal_projection.adjust_perspective_znear(plane_distance * 0.999);
+				} else {
+					portal_projection = base_projection;
+				}
+			}
+			}
+		}
+
+		RendererSceneRender::CameraData portal_camera_data;
+		portal_camera_data.set_camera(
+				portal_camera_transform,
+				portal_projection,
+				p_camera_data.is_orthogonal,
+				p_camera_data.vaspect,
+				Vector2(),
+				0.0f,
+				p_camera_data.visible_layers,
+				true,
+				true);
+
+		PortalRenderTarget &view = portal_views.views[p_eye_index];
+		if (!_portal_ensure_render_target(view, render_size, p_msaa_3d)) {
+			RSG::material_storage->material_set_param(portal_views.eye_materials[p_eye_index], SNAME("portal_view_enabled"), false);
+			RSG::material_storage->material_set_param(portal_views.material, SNAME("portal_view_enabled"), false);
+			continue;
+		}
+
+		r_render_budget--;
+		r_context.active_children.insert(portal_rid);
+		PortalRenderContext &child_context = r_context.child_contexts[portal_rid];
+		Vector<PortalMaterialState> nested_materials = _render_portal_view_context(portal_camera_data, p_base_projections, p_camera, destination->scenario->self, p_shadow_atlas, render_size, p_msaa_3d, p_screen_mesh_lod_threshold, p_window_output_max_value, p_eye_index, p_depth + 1, r_render_budget, child_context);
+
+		RSG::texture_storage->render_target_set_as_unused(view.render_target);
+		RSG::texture_storage->render_target_request_clear(view.render_target, RSG::texture_storage->get_default_clear_color());
+
+		RID target_scenario = destination->scenario->self;
+		RID environment = _render_get_environment(p_camera, target_scenario);
+		RID compositor = _render_get_compositor(p_camera, target_scenario);
+		// Portal cameras need the full light-volume caster set, not camera-tight shadow culling.
+		_render_scene(
+				&portal_camera_data,
+				view.render_buffers,
+				environment,
+				camera->attributes,
+				compositor,
+				portal_camera_data.visible_layers,
+				target_scenario,
+				RID(),
+				p_shadow_atlas,
+				RID(),
+				-1,
+				p_screen_mesh_lod_threshold,
+				p_window_output_max_value,
+				true,
+				nullptr,
+				&base_projection,
+				false);
+
+		const RID texture = RSG::texture_storage->render_target_get_texture(view.render_target);
+		const StringName rect_parameter = p_eye_index == 0 ? SNAME("portal_rect_0") : SNAME("portal_rect_1");
+		RSG::material_storage->material_set_param(portal_views.material, rect_parameter, portal_uv_rect);
+		RSG::material_storage->material_set_param(portal_views.eye_materials[p_eye_index], rect_parameter, portal_uv_rect);
+		if (p_base_projections.size() == 1) {
+			RSG::material_storage->material_set_param(portal_views.material, SNAME("portal_rect_1"), portal_uv_rect);
+			RSG::material_storage->material_set_param(portal_views.eye_materials[p_eye_index], SNAME("portal_rect_1"), portal_uv_rect);
+		}
+		RSG::material_storage->material_set_param(portal_views.material, p_eye_index == 0 ? SNAME("portal_view_0") : SNAME("portal_view_1"), texture);
+		RSG::material_storage->material_set_param(portal_views.material, SNAME("portal_view_enabled"), true);
+		if (p_base_projections.size() == 1) {
+			RSG::material_storage->material_set_param(portal_views.material, SNAME("portal_view_1"), texture);
+		}
+		RSG::material_storage->material_set_param(portal_views.eye_materials[p_eye_index], SNAME("portal_view_0"), texture);
+		RSG::material_storage->material_set_param(portal_views.eye_materials[p_eye_index], SNAME("portal_view_1"), texture);
+		RSG::material_storage->material_set_param(portal_views.eye_materials[p_eye_index], SNAME("portal_view_enabled"), true);
+		RSG::material_storage->material_set_param(portal_views.eye_materials[p_eye_index], SNAME("portal_view_fallback"), false);
+		_portal_set_debug(portal_views.eye_materials[p_eye_index], debug_colors, p_depth, 0);
+		_portal_set_debug(portal_views.material, debug_colors, p_depth, 0);
+
+		for (const PortalMaterialState &state : nested_materials) {
+			Instance *nested_portal = instance_owner.get_or_null(state.portal);
+			if (nested_portal) {
+				instance_geometry_set_material_override(nested_portal->self, state.material_override);
+			}
+		}
+		if (!nested_materials.is_empty()) {
+			update_dirty_instances();
+		}
+
+		if (p_depth > 0) {
+			const RID eye_material = portal_views.eye_materials[p_eye_index];
+			if (portal->material_override != eye_material) {
+				previous_materials.push_back({ portal_rid, portal->material_override });
+				instance_geometry_set_material_override(portal->self, eye_material);
+				materials_changed = true;
+			}
+		}
+	}
+
+	if (materials_changed) {
+		update_dirty_instances();
+	}
+	return previous_materials;
+}
+
+void RendererSceneCull::_render_portal_views(const RendererSceneRender::CameraData &p_camera_data, RID p_camera, RID p_scenario, RID p_viewport, Size2 p_viewport_size, RSE::ViewportMSAA p_msaa_3d, RID p_shadow_atlas, float p_screen_mesh_lod_threshold, float p_window_output_max_value) {
+	Size2i render_size = Size2i(p_viewport_size);
+	if (!p_viewport.is_valid() || p_camera_data.view_count == 0 || render_size.x <= 0 || render_size.y <= 0) {
+		return;
+	}
+
+	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
+	Camera *camera = camera_owner.get_or_null(p_camera);
+	if (!scenario || !camera) {
+		return;
+	}
+
+	PortalRenderContext &viewport_context = portal_render_views[p_viewport];
+	_reset_portal_render_context(viewport_context);
+	const int view_count = MIN((int)p_camera_data.view_count, RendererSceneRender::MAX_RENDER_VIEWS);
+	for (int view_index = 0; view_index < view_count; view_index++) {
+		RendererSceneRender::CameraData eye_camera_data;
+		eye_camera_data.set_camera(
+				p_camera_data.main_transform * p_camera_data.view_offset[view_index],
+				camera->projections[view_index],
+				p_camera_data.is_orthogonal,
+				p_camera_data.vaspect,
+				p_camera_data.taa_jitter,
+				p_camera_data.taa_frame_count,
+				p_camera_data.visible_layers);
+
+		int render_budget = PORTAL_RENDER_BUDGET;
+		_render_portal_view_context(eye_camera_data, camera->projections, p_camera, p_scenario, p_shadow_atlas, render_size, p_msaa_3d, p_screen_mesh_lod_threshold, p_window_output_max_value, view_index, 0, render_budget, viewport_context);
+	}
+
+	for (RID portal_rid : viewport_context.active_portals) {
+		Instance *portal = instance_owner.get_or_null(portal_rid);
+		PortalRenderViews *portal_views = viewport_context.portal_views.getptr(portal_rid);
+		if (!portal || !portal_views) {
+			continue;
+		}
+		if (portal->material_override != portal_views->material) {
+			instance_geometry_set_material_override(portal->self, portal_views->material);
+		}
+	}
+	_prune_portal_render_context(viewport_context, true);
+	update_dirty_instances();
 }
 
 void RendererSceneCull::render_empty_scene(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, RID p_shadow_atlas, float p_window_output_max_value) {
@@ -4412,6 +5018,15 @@ bool RendererSceneCull::free(RID p_rid) {
 		return true;
 	}
 
+	PortalRenderContext *viewport_context = portal_render_views.getptr(p_rid);
+	if (viewport_context) {
+		_free_portal_render_context(*viewport_context);
+		portal_render_views.erase(p_rid);
+	}
+	for (KeyValue<RID, PortalRenderContext> &E : portal_render_views) {
+		_free_portal_render_context(E.value, p_rid);
+	}
+
 	if (scene_render->free(p_rid)) {
 		return true;
 	}
@@ -4551,6 +5166,13 @@ RendererSceneCull::RendererSceneCull() {
 
 	bool tighter_caster_culling = GLOBAL_DEF("rendering/lights_and_shadows/tighter_shadow_caster_culling", true);
 	light_culler->set_caster_culling_active(tighter_caster_culling);
+
+	// Register the portal settings so they are discoverable in Project Settings.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/portals/max_recursion_depth", PROPERTY_HINT_RANGE, "0,8,1"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "rendering/portals/dynamic_resolution"), true);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/portals/resolution_scale", PROPERTY_HINT_RANGE, "0.25,1.0,0.05"), 1.0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/portals/composite_mode", PROPERTY_HINT_ENUM, "Opaque,Transparent,Depth Cleared"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "rendering/portals/debug_colors"), false);
 	light_culler->set_light_culling_active(tighter_caster_culling);
 }
 

@@ -60,6 +60,7 @@
 #include "scene/3d/camera_3d.h"
 #include "scene/3d/decal.h"
 #include "scene/3d/mesh_instance_3d.h"
+#include "scene/3d/portal_3d.h"
 #include "scene/3d/physics/collision_object_3d.h"
 #include "scene/3d/physics/collision_shape_3d.h"
 #include "scene/3d/sprite_3d.h"
@@ -3047,14 +3048,47 @@ void Node3DEditorViewport::_sinput(const Ref<InputEvent> &p_event) {
 }
 
 void Node3DEditorViewport::_cursor_interpolated() {
-	last_camera_transform = view_3d_controller->interp_to_camera_transform();
+	if (teleporting_camera) {
+		return;
+	}
+
+	const Transform3D previous_camera_transform = last_camera_transform;
+	Transform3D current_camera_transform = view_3d_controller->interp_to_camera_transform();
+	if (last_camera_transform_valid && !previewing_camera) {
+		Node *scene_root = get_tree()->get_edited_scene_root();
+		if (scene_root) {
+			const TypedArray<Node> portals = scene_root->find_children("*", "Portal3D", true, false);
+			for (int i = 0; i < portals.size(); i++) {
+				Portal3D *portal = Object::cast_to<Portal3D>(portals[i]);
+				Transform3D teleported_transform;
+				if (portal && portal->get_crossing_transform(previous_camera_transform, current_camera_transform, teleported_transform)) {
+					_sync_cursor_from_transform(teleported_transform);
+					// update_camera(0) emits cursor_interpolated again. Record the
+					// teleported pose and guard against re-entry, otherwise the
+					// same segment is detected as another crossing and recurses
+					// until the stack overflows.
+					last_camera_transform = teleported_transform;
+					last_camera_transform_valid = true;
+					teleporting_camera = true;
+					view_3d_controller->update_camera(0);
+					teleporting_camera = false;
+					// Continue with the teleported transform this frame instead of
+					// leaving the Camera3D one frame behind.
+					current_camera_transform = view_3d_controller->interp_to_camera_transform();
+					break;
+				}
+			}
+		}
+	}
+	last_camera_transform = current_camera_transform;
+	last_camera_transform_valid = true;
 
 	if (previewing_camera && previewing && pilot_preview_enabled) {
 		_pilot_ensure_undo_session();
-		previewing->set_global_transform(last_camera_transform);
+		previewing->set_global_transform(current_camera_transform);
 		pilot_undo_idle_time = 0.0;
 	} else if (!previewing_camera) {
-		camera->set_global_transform(last_camera_transform);
+		camera->set_global_transform(current_camera_transform);
 	}
 
 	if (view_3d_controller->is_orthogonal()) {
