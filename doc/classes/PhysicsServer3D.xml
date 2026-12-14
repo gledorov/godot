@@ -356,6 +356,34 @@
 				Use [method body_add_shape] to add shapes to it, use [method body_set_state] to set its transform, and use [method body_set_space] to add the body to a space.
 			</description>
 		</method>
+		<method name="body_get_acceleration">
+			<return type="Vector3" />
+			<param index="0" name="body" type="RID" />
+			<description>
+				Returns the body's proper acceleration at its center of mass, in meters per second squared. This is the velocity change since the previous physics step divided by the step duration, minus gravity, so a body resting on the ground returns an upward acceleration while a body in free fall returns zero.
+				The value is sampled once per physics step and is only tracked for bodies that have been queried at least once. The first call starts tracking the body; the velocity-change part is available after the next physics step.
+			</description>
+		</method>
+		<method name="body_get_acceleration_at_local_position">
+			<return type="Vector3" />
+			<param index="0" name="body" type="RID" />
+			<param index="1" name="local_position" type="Vector3" />
+			<description>
+				Returns the body's proper acceleration at the given relative position, including the centripetal acceleration caused by rotation.
+				[param local_position] is the offset from the body origin in global coordinates.
+				See also [method body_get_acceleration_at_position].
+			</description>
+		</method>
+		<method name="body_get_acceleration_at_position">
+			<return type="Vector3" />
+			<param index="0" name="body" type="RID" />
+			<param index="1" name="global_point" type="Vector3" />
+			<description>
+				Returns the body's proper acceleration at the given global position, including the centripetal acceleration caused by rotation.
+				This is equivalent to [code]body_get_acceleration_at_local_position(body, global_point - body_get_state(body, BODY_STATE_TRANSFORM).origin)[/code].
+				See also [method body_get_acceleration_at_local_position].
+			</description>
+		</method>
 		<method name="body_get_collision_layer" qualifiers="const">
 			<return type="int" />
 			<param index="0" name="body" type="RID" />

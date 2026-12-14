@@ -396,7 +396,16 @@ public:
 
 	/* MISC */
 
-	FUNC1(free_rid, RID);
+	void free_rid(RID p_rid) override {
+		_remove_body_motion_sample(p_rid);
+		WRITE_ACTION
+		if (ASYNC_COND_PUSH) {
+			command_queue.push(physics_server_3d, &PhysicsServer3D::free_rid, p_rid);
+		} else {
+			command_queue.flush_if_pending();
+			physics_server_3d->free_rid(p_rid);
+		}
+	}
 	FUNC1(set_active, bool);
 
 	virtual void init() override;

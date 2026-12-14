@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/object/ref_counted.h"
+#include "core/templates/hash_map.h"
 #include "servers/physics_2d/direct_states/physics_direct_body_state_2d.h"
 #include "servers/physics_2d/direct_states/physics_direct_space_state_2d.h"
 #include "servers/physics_2d/physics_server_2d_enums.h"
@@ -46,8 +47,25 @@ class PhysicsServer2D : public Object {
 
 	virtual bool _body_test_motion(RID p_body, RequiredParam<PhysicsTestMotionParameters2D> p_parameters, const Ref<PhysicsTestMotionResult2D> &p_result = Ref<PhysicsTestMotionResult2D>());
 
+	// Velocity history for body_get_acceleration*(), sampled once per physics step by PhysicsServer2DWrapMT.
+	struct BodyMotionSample {
+		Vector2 prev_linear_velocity;
+		real_t prev_angular_velocity = 0.0;
+		Vector2 linear_acceleration;
+		real_t angular_acceleration = 0.0;
+		Vector2 gravity;
+		real_t step = 0.0;
+		bool has_prev_velocity = false;
+	};
+
+	mutable HashMap<RID, BodyMotionSample> body_motion_samples;
+
 protected:
 	static void _bind_methods();
+
+	// Called once per physics step, before queries are flushed, by PhysicsServer2DWrapMT.
+	void _sample_body_motion(PhysicsServer2D *p_inner);
+	void _remove_body_motion_sample(RID p_body);
 
 #ifndef DISABLE_DEPRECATED
 	void _body_set_shape_as_one_way_collision_bind_compat_104736(RID p_body, int p_shape_idx, bool p_enable, real_t p_margin);
@@ -245,6 +263,14 @@ public:
 
 	// this function only works on physics process, errors and returns null otherwise
 	virtual PhysicsDirectBodyState2D *body_get_direct_state(RID p_body) = 0;
+
+	// Acceleration of a body, sampled once per physics step. Works for any body RID, including
+	// bodies that have no scene node. The returned value is the proper acceleration: the velocity
+	// change over the step minus gravity. A body resting on the ground therefore returns an
+	// upward acceleration, while a body in free fall returns zero.
+	Vector2 body_get_acceleration(RID p_body);
+	Vector2 body_get_acceleration_at_position(RID p_body, const Vector2 &p_global_point);
+	Vector2 body_get_acceleration_at_local_position(RID p_body, const Vector2 &p_local_position);
 
 	virtual bool body_test_motion(RID p_body, const PS2DT::MotionParameters &p_parameters, PS2DT::MotionResult *r_result = nullptr) = 0;
 

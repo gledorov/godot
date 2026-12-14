@@ -69,6 +69,8 @@ void AnimatableBody2D::_update_kinematic_motion() {
 }
 
 void AnimatableBody2D::_body_state_changed(PhysicsDirectBodyState2D *p_state) {
+	_update_motion_state(p_state->get_linear_velocity(), p_state->get_angular_velocity(), p_state->get_total_gravity(), p_state->get_step());
+
 	if (!sync_to_physics) {
 		return;
 	}

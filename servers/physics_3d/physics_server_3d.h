@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/hash_map.h"
 #include "servers/physics_3d/direct_states/physics_direct_body_state_3d.h"
 #include "servers/physics_3d/direct_states/physics_direct_space_state_3d.h"
 #include "servers/physics_3d/physics_server_3d_enums.h"
@@ -55,12 +56,29 @@ class PhysicsServer3D : public Object {
 
 	virtual bool _body_test_motion(RID p_body, RequiredParam<PhysicsTestMotionParameters3D> p_parameters, const Ref<PhysicsTestMotionResult3D> &p_result = Ref<PhysicsTestMotionResult3D>());
 
+	// Velocity history for body_get_acceleration*(), sampled once per physics step by PhysicsServer3DWrapMT.
+	struct BodyMotionSample {
+		Vector3 prev_linear_velocity;
+		Vector3 prev_angular_velocity;
+		Vector3 linear_acceleration;
+		Vector3 angular_acceleration;
+		Vector3 gravity;
+		real_t step = 0.0;
+		bool has_prev_velocity = false;
+	};
+
+	mutable HashMap<RID, BodyMotionSample> body_motion_samples;
+
 #ifdef DEBUG_ENABLED
 	bool debug_enabled = false;
 #endif
 
 protected:
 	static void _bind_methods();
+
+	// Called once per physics step, before queries are flushed, by PhysicsServer3DWrapMT.
+	void _sample_body_motion(PhysicsServer3D *p_inner);
+	void _remove_body_motion_sample(RID p_body);
 
 public:
 	static PhysicsServer3D *get_singleton();
@@ -254,6 +272,14 @@ public:
 
 	// this function only works on physics process, errors and returns null otherwise
 	virtual PhysicsDirectBodyState3D *body_get_direct_state(RID p_body) = 0;
+
+	// Acceleration of a body, in m/s², sampled once per physics step. Works for any body RID,
+	// including bodies that have no scene node. The returned value is the proper acceleration:
+	// the velocity change over the step minus gravity. A body resting on the ground therefore
+	// returns an upward acceleration, while a body in free fall returns zero.
+	Vector3 body_get_acceleration(RID p_body);
+	Vector3 body_get_acceleration_at_position(RID p_body, const Vector3 &p_global_point);
+	Vector3 body_get_acceleration_at_local_position(RID p_body, const Vector3 &p_local_position);
 
 	virtual bool body_test_motion(RID p_body, const PS3DT::MotionParameters &p_parameters, PS3DT::MotionResult *r_result = nullptr) = 0;
 

@@ -62,6 +62,20 @@ private:
 
 	PS2DE::BodyMode body_mode = PS2DE::BODY_MODE_STATIC;
 
+	// Velocity history used by get_acceleration_at_position(). Subclasses that receive per-tick
+	// physics state feed it through _update_motion_state().
+	struct MotionState {
+		Vector2 prev_linear_velocity;
+		real_t prev_angular_velocity = 0.0;
+		Vector2 linear_acceleration;
+		real_t angular_acceleration = 0.0;
+		Vector2 gravity;
+		real_t step = 0.0;
+		bool has_prev_velocity = false;
+	};
+
+	MotionState motion_state;
+
 	struct ShapeData {
 		ObjectID owner_id;
 		Transform2D xform;
@@ -113,6 +127,9 @@ protected:
 	void set_body_mode(PS2DE::BodyMode p_mode);
 
 	virtual void _space_changed(const RID &p_new_space);
+
+	void _update_motion_state(const Vector2 &p_linear_velocity, real_t p_angular_velocity, const Vector2 &p_gravity, real_t p_step);
+	void _reset_motion_state();
 
 	GDVIRTUAL3(_input_event, RequiredParam<Viewport>, RequiredParam<InputEvent>, int)
 	GDVIRTUAL0(_mouse_enter)
@@ -175,6 +192,11 @@ public:
 	PackedStringArray get_configuration_warnings() const override;
 
 	_FORCE_INLINE_ RID get_rid() const { return rid; }
+
+	// Proper acceleration of the body at the given position, in pixels/s². The default implementation
+	// uses the physics server; subclasses that receive per-tick state can feed it for fresher values.
+	virtual Vector2 get_acceleration_at_position(const Vector2 &p_global_point) const;
+	virtual Vector2 get_acceleration_at_local_position(const Vector2 &p_local_position) const;
 
 	CollisionObject2D();
 	~CollisionObject2D();

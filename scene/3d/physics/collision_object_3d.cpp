@@ -57,6 +57,7 @@ void CollisionObject3D::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_EXIT_TREE: {
+			_reset_motion_state();
 			if (debug_shapes_count > 0) {
 				_clear_debug_shapes();
 			}
@@ -475,6 +476,44 @@ bool CollisionObject3D::is_ray_pickable() const {
 	return ray_pickable;
 }
 
+void CollisionObject3D::_update_motion_state(const Vector3 &p_linear_velocity, const Vector3 &p_angular_velocity, const Vector3 &p_gravity, real_t p_step) {
+	if (motion_state.has_prev_velocity && p_step > 0.0) {
+		motion_state.linear_acceleration = (p_linear_velocity - motion_state.prev_linear_velocity) / p_step;
+		motion_state.angular_acceleration = (p_angular_velocity - motion_state.prev_angular_velocity) / p_step;
+	} else {
+		motion_state.linear_acceleration = Vector3();
+		motion_state.angular_acceleration = Vector3();
+	}
+
+	motion_state.prev_linear_velocity = p_linear_velocity;
+	motion_state.prev_angular_velocity = p_angular_velocity;
+	motion_state.gravity = p_gravity;
+	motion_state.step = p_step;
+	motion_state.has_prev_velocity = p_step > 0.0;
+}
+
+void CollisionObject3D::_reset_motion_state() {
+	motion_state = MotionState();
+}
+
+Vector3 CollisionObject3D::get_acceleration_at_position(const Vector3 &p_global_point) const {
+	if (!area && motion_state.has_prev_velocity) {
+		const Vector3 center_of_mass = PhysicsServer3D::get_singleton()->body_get_param(rid, PS3DE::BODY_PARAM_CENTER_OF_MASS);
+		const Vector3 r = p_global_point - to_global(center_of_mass);
+		const Vector3 &angular_velocity = motion_state.prev_angular_velocity;
+		return motion_state.linear_acceleration + motion_state.angular_acceleration.cross(r) + angular_velocity.cross(angular_velocity.cross(r)) - motion_state.gravity;
+	}
+
+	if (area || !rid.is_valid()) {
+		return Vector3();
+	}
+	return PhysicsServer3D::get_singleton()->body_get_acceleration_at_position(rid, p_global_point);
+}
+
+Vector3 CollisionObject3D::get_acceleration_at_local_position(const Vector3 &p_local_position) const {
+	return get_acceleration_at_position(p_local_position + get_global_position());
+}
+
 void CollisionObject3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_collision_layer", "layer"), &CollisionObject3D::set_collision_layer);
 	ClassDB::bind_method(D_METHOD("get_collision_layer"), &CollisionObject3D::get_collision_layer);
@@ -492,6 +531,9 @@ void CollisionObject3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_ray_pickable"), &CollisionObject3D::is_ray_pickable);
 	ClassDB::bind_method(D_METHOD("set_capture_input_on_drag", "enable"), &CollisionObject3D::set_capture_input_on_drag);
 	ClassDB::bind_method(D_METHOD("get_capture_input_on_drag"), &CollisionObject3D::get_capture_input_on_drag);
+
+	ClassDB::bind_method(D_METHOD("get_acceleration_at_local_position", "local_position"), &CollisionObject3D::get_acceleration_at_local_position);
+	ClassDB::bind_method(D_METHOD("get_acceleration_at_position", "global_point"), &CollisionObject3D::get_acceleration_at_position);
 	ClassDB::bind_method(D_METHOD("get_rid"), &CollisionObject3D::get_rid);
 	ClassDB::bind_method(D_METHOD("create_shape_owner", "owner"), &CollisionObject3D::create_shape_owner);
 	ClassDB::bind_method(D_METHOD("remove_shape_owner", "owner_id"), &CollisionObject3D::remove_shape_owner);

@@ -93,6 +93,7 @@ void CollisionObject2D::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_EXIT_TREE: {
+			_reset_motion_state();
 			bool disabled = !is_enabled();
 
 			if (!disabled || (disable_mode != DISABLE_MODE_REMOVE)) {
@@ -613,6 +614,45 @@ PackedStringArray CollisionObject2D::get_configuration_warnings() const {
 	return warnings;
 }
 
+void CollisionObject2D::_update_motion_state(const Vector2 &p_linear_velocity, real_t p_angular_velocity, const Vector2 &p_gravity, real_t p_step) {
+	if (motion_state.has_prev_velocity && p_step > 0.0) {
+		motion_state.linear_acceleration = (p_linear_velocity - motion_state.prev_linear_velocity) / p_step;
+		motion_state.angular_acceleration = (p_angular_velocity - motion_state.prev_angular_velocity) / p_step;
+	} else {
+		motion_state.linear_acceleration = Vector2();
+		motion_state.angular_acceleration = 0.0;
+	}
+
+	motion_state.prev_linear_velocity = p_linear_velocity;
+	motion_state.prev_angular_velocity = p_angular_velocity;
+	motion_state.gravity = p_gravity;
+	motion_state.step = p_step;
+	motion_state.has_prev_velocity = p_step > 0.0;
+}
+
+void CollisionObject2D::_reset_motion_state() {
+	motion_state = MotionState();
+}
+
+Vector2 CollisionObject2D::get_acceleration_at_position(const Vector2 &p_global_point) const {
+	if (!area && motion_state.has_prev_velocity) {
+		const Vector2 center_of_mass = PhysicsServer2D::get_singleton()->body_get_param(rid, PS2DE::BODY_PARAM_CENTER_OF_MASS);
+		const Vector2 r = p_global_point - to_global(center_of_mass);
+		const real_t angular_velocity = motion_state.prev_angular_velocity;
+		const Vector2 angular_term = Vector2(-motion_state.angular_acceleration * r.y, motion_state.angular_acceleration * r.x);
+		return motion_state.linear_acceleration + angular_term - angular_velocity * angular_velocity * r - motion_state.gravity;
+	}
+
+	if (area || !rid.is_valid()) {
+		return Vector2();
+	}
+	return PhysicsServer2D::get_singleton()->body_get_acceleration_at_position(rid, p_global_point);
+}
+
+Vector2 CollisionObject2D::get_acceleration_at_local_position(const Vector2 &p_local_position) const {
+	return get_acceleration_at_position(p_local_position + get_global_position());
+}
+
 void CollisionObject2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_rid"), &CollisionObject2D::get_rid);
 	ClassDB::bind_method(D_METHOD("set_collision_layer", "layer"), &CollisionObject2D::set_collision_layer);
@@ -629,6 +669,8 @@ void CollisionObject2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_disable_mode"), &CollisionObject2D::get_disable_mode);
 	ClassDB::bind_method(D_METHOD("set_pickable", "enabled"), &CollisionObject2D::set_pickable);
 	ClassDB::bind_method(D_METHOD("is_pickable"), &CollisionObject2D::is_pickable);
+	ClassDB::bind_method(D_METHOD("get_acceleration_at_local_position", "local_position"), &CollisionObject2D::get_acceleration_at_local_position);
+	ClassDB::bind_method(D_METHOD("get_acceleration_at_position", "global_point"), &CollisionObject2D::get_acceleration_at_position);
 	ClassDB::bind_method(D_METHOD("create_shape_owner", "owner"), &CollisionObject2D::create_shape_owner);
 	ClassDB::bind_method(D_METHOD("remove_shape_owner", "owner_id"), &CollisionObject2D::remove_shape_owner);
 	ClassDB::bind_method(D_METHOD("get_shape_owners"), &CollisionObject2D::_get_shape_owners);

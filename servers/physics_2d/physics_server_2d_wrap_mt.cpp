@@ -75,6 +75,7 @@ void PhysicsServer2DWrapMT::sync() {
 }
 
 void PhysicsServer2DWrapMT::flush_queries() {
+	_sample_body_motion(physics_server_2d);
 	physics_server_2d->flush_queries();
 }
 

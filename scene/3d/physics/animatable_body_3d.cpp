@@ -73,6 +73,8 @@ void AnimatableBody3D::_update_kinematic_motion() {
 }
 
 void AnimatableBody3D::_body_state_changed(PhysicsDirectBodyState3D *p_state) {
+	_update_motion_state(p_state->get_linear_velocity(), p_state->get_angular_velocity(), p_state->get_total_gravity(), p_state->get_step());
+
 	linear_velocity = p_state->get_linear_velocity();
 	angular_velocity = p_state->get_angular_velocity();
 

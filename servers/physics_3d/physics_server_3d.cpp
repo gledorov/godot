@@ -33,6 +33,8 @@
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
 #include "core/object/ref_counted.h"
+#include "core/templates/hash_set.h"
+#include "core/templates/local_vector.h"
 
 PhysicsServer3D *PhysicsServer3D::singleton = nullptr;
 
@@ -67,6 +69,207 @@ bool PhysicsServer3D::_body_test_motion(RID p_body, RequiredParam<PhysicsTestMot
 	}
 
 	return body_test_motion(p_body, parameters->get_parameters(), result_ptr);
+}
+
+static Vector3 _get_default_gravity() {
+	return Vector3(GLOBAL_GET("physics/3d/default_gravity_vector")) * real_t(GLOBAL_GET("physics/3d/default_gravity"));
+}
+
+// Mirrors GodotArea3D::compute_gravity().
+static Vector3 _compute_area_gravity(PhysicsServer3D *p_server, RID p_area, const Vector3 &p_position) {
+	const real_t gravity = p_server->area_get_param(p_area, PS3DE::AREA_PARAM_GRAVITY);
+	const Vector3 gravity_vector = p_server->area_get_param(p_area, PS3DE::AREA_PARAM_GRAVITY_VECTOR);
+
+	if (bool(p_server->area_get_param(p_area, PS3DE::AREA_PARAM_GRAVITY_IS_POINT))) {
+		const real_t unit_distance = p_server->area_get_param(p_area, PS3DE::AREA_PARAM_GRAVITY_POINT_UNIT_DISTANCE);
+		const Vector3 v = p_server->area_get_transform(p_area).xform(gravity_vector) - p_position;
+		if (unit_distance > 0.0) {
+			const real_t v_length_sq = v.length_squared();
+			if (v_length_sq > 0.0) {
+				return v.normalized() * (gravity * unit_distance * unit_distance / v_length_sq);
+			}
+			return Vector3();
+		}
+		return v.normalized() * gravity;
+	}
+
+	return gravity_vector * gravity;
+}
+
+// Static bodies are never integrated, so their direct state does not compute area gravity.
+// Reconstruct it from the areas overlapping the given position, mirroring GodotBody3D::integrate_forces().
+static Vector3 _get_area_gravity(PhysicsServer3D *p_server, RID p_body, const Vector3 &p_position) {
+	const RID space = p_server->body_get_space(p_body);
+	PhysicsDirectSpaceState3D *space_state = space.is_valid() ? p_server->space_get_direct_state(space) : nullptr;
+	if (!space_state) {
+		return _get_default_gravity();
+	}
+
+	PS3DT::PointParameters parameters;
+	parameters.position = p_position;
+	parameters.collision_mask = p_server->body_get_collision_layer(p_body);
+	parameters.collide_with_bodies = false;
+	parameters.collide_with_areas = true;
+
+	PS3DT::ShapeResult results[32];
+	const int result_count = space_state->intersect_point(parameters, results, 32);
+
+	struct AreaData {
+		RID rid;
+		real_t priority = 0.0;
+	};
+
+	LocalVector<AreaData> areas;
+	HashSet<RID> seen;
+	for (int i = 0; i < result_count; i++) {
+		if (seen.has(results[i].rid)) {
+			continue;
+		}
+		seen.insert(results[i].rid);
+		AreaData data;
+		data.rid = results[i].rid;
+		data.priority = p_server->area_get_param(data.rid, PS3DE::AREA_PARAM_PRIORITY);
+		areas.push_back(data);
+	}
+	for (uint32_t i = 1; i < areas.size(); i++) {
+		const AreaData current = areas[i];
+		int32_t j = int32_t(i) - 1;
+		while (j >= 0 && areas[j].priority > current.priority) {
+			areas[j + 1] = areas[j];
+			j--;
+		}
+		areas[j + 1] = current;
+	}
+
+	Vector3 gravity;
+	bool gravity_done = false;
+	for (int i = areas.size() - 1; i >= 0 && !gravity_done; i--) {
+		const PS3DE::AreaSpaceOverrideMode mode = (PS3DE::AreaSpaceOverrideMode)(int)p_server->area_get_param(areas[i].rid, PS3DE::AREA_PARAM_GRAVITY_OVERRIDE_MODE);
+		if (mode == PS3DE::AREA_SPACE_OVERRIDE_DISABLED) {
+			continue;
+		}
+		const Vector3 area_gravity = _compute_area_gravity(p_server, areas[i].rid, p_position);
+		switch (mode) {
+			case PS3DE::AREA_SPACE_OVERRIDE_COMBINE:
+			case PS3DE::AREA_SPACE_OVERRIDE_COMBINE_REPLACE: {
+				gravity += area_gravity;
+				gravity_done = mode == PS3DE::AREA_SPACE_OVERRIDE_COMBINE_REPLACE;
+			} break;
+			case PS3DE::AREA_SPACE_OVERRIDE_REPLACE:
+			case PS3DE::AREA_SPACE_OVERRIDE_REPLACE_COMBINE: {
+				gravity = area_gravity;
+				gravity_done = mode == PS3DE::AREA_SPACE_OVERRIDE_REPLACE;
+			} break;
+			default: {
+			} break;
+		}
+	}
+
+	if (!gravity_done) {
+		gravity += _get_default_gravity();
+	}
+
+	return gravity;
+}
+
+Vector3 PhysicsServer3D::body_get_acceleration(RID p_body) {
+	const BodyMotionSample *sample = body_motion_samples.getptr(p_body);
+	if (sample) {
+		return sample->linear_acceleration - sample->gravity;
+	}
+
+	const Variant linear_velocity = body_get_state(p_body, PS3DE::BODY_STATE_LINEAR_VELOCITY);
+	const Variant angular_velocity = body_get_state(p_body, PS3DE::BODY_STATE_ANGULAR_VELOCITY);
+	if (linear_velocity.get_type() != Variant::VECTOR3 || angular_velocity.get_type() != Variant::VECTOR3) {
+		return Vector3();
+	}
+
+	// Start tracking this body. The first sampled step establishes the velocity history.
+	BodyMotionSample new_sample;
+	new_sample.prev_linear_velocity = linear_velocity;
+	new_sample.prev_angular_velocity = angular_velocity;
+	if (body_get_mode(p_body) == PS3DE::BODY_MODE_STATIC) {
+		new_sample.gravity = _get_default_gravity();
+	}
+
+	return body_motion_samples.insert(p_body, new_sample)->value.linear_acceleration - new_sample.gravity;
+}
+
+Vector3 PhysicsServer3D::body_get_acceleration_at_position(RID p_body, const Vector3 &p_position) {
+	[[maybe_unused]] const Vector3 center_acceleration = body_get_acceleration(p_body);
+
+	const BodyMotionSample *sample = body_motion_samples.getptr(p_body);
+	ERR_FAIL_NULL_V(sample, Vector3());
+
+	const Variant transform_state = body_get_state(p_body, PS3DE::BODY_STATE_TRANSFORM);
+	if (transform_state.get_type() != Variant::TRANSFORM3D) {
+		return Vector3();
+	}
+	const Transform3D transform = transform_state;
+
+	const Vector3 center_of_mass = body_get_param(p_body, PS3DE::BODY_PARAM_CENTER_OF_MASS);
+	const Vector3 angular_velocity = body_get_state(p_body, PS3DE::BODY_STATE_ANGULAR_VELOCITY);
+
+	// Static bodies don't move, so their acceleration at a point is just the local gravity support.
+	// Evaluate it at the queried position, since gravity can vary strongly across a body (e.g. a planet).
+	Vector3 gravity = sample->gravity;
+	if (body_get_mode(p_body) == PS3DE::BODY_MODE_STATIC) {
+		gravity = _get_area_gravity(this, p_body, p_position) * real_t(body_get_param(p_body, PS3DE::BODY_PARAM_GRAVITY_SCALE));
+	}
+
+	const Vector3 r = p_position - transform.xform(center_of_mass);
+	return sample->linear_acceleration - gravity + sample->angular_acceleration.cross(r) + angular_velocity.cross(angular_velocity.cross(r));
+}
+
+Vector3 PhysicsServer3D::body_get_acceleration_at_local_position(RID p_body, const Vector3 &p_local_position) {
+	const Variant transform_state = body_get_state(p_body, PS3DE::BODY_STATE_TRANSFORM);
+	if (transform_state.get_type() != Variant::TRANSFORM3D) {
+		return Vector3();
+	}
+	const Transform3D transform = transform_state;
+	return body_get_acceleration_at_position(p_body, p_local_position + transform.origin);
+}
+
+void PhysicsServer3D::_sample_body_motion(PhysicsServer3D *p_inner) {
+	LocalVector<RID> invalid_bodies;
+
+	for (KeyValue<RID, BodyMotionSample> &E : body_motion_samples) {
+		const Variant linear_velocity = p_inner->body_get_state(E.key, PS3DE::BODY_STATE_LINEAR_VELOCITY);
+		const Variant angular_velocity = p_inner->body_get_state(E.key, PS3DE::BODY_STATE_ANGULAR_VELOCITY);
+		if (linear_velocity.get_type() != Variant::VECTOR3 || angular_velocity.get_type() != Variant::VECTOR3) {
+			invalid_bodies.push_back(E.key);
+			continue;
+		}
+
+		PhysicsDirectBodyState3D *state = p_inner->body_get_direct_state(E.key);
+		const real_t step = state ? state->get_step() : 0.0;
+		E.value.gravity = state ? state->get_total_gravity() : Vector3();
+		if (E.value.gravity.is_zero_approx() && p_inner->body_get_mode(E.key) == PS3DE::BODY_MODE_STATIC) {
+			const Transform3D transform = p_inner->body_get_state(E.key, PS3DE::BODY_STATE_TRANSFORM);
+			E.value.gravity = _get_area_gravity(p_inner, E.key, transform.origin) * real_t(p_inner->body_get_param(E.key, PS3DE::BODY_PARAM_GRAVITY_SCALE));
+		}
+
+		if (E.value.has_prev_velocity && step > 0.0) {
+			E.value.linear_acceleration = (Vector3(linear_velocity) - E.value.prev_linear_velocity) / step;
+			E.value.angular_acceleration = (Vector3(angular_velocity) - E.value.prev_angular_velocity) / step;
+		} else {
+			E.value.linear_acceleration = Vector3();
+			E.value.angular_acceleration = Vector3();
+		}
+
+		E.value.prev_linear_velocity = linear_velocity;
+		E.value.prev_angular_velocity = angular_velocity;
+		E.value.step = step;
+		E.value.has_prev_velocity = step > 0.0;
+	}
+
+	for (const RID &rid : invalid_bodies) {
+		body_motion_samples.erase(rid);
+	}
+}
+
+void PhysicsServer3D::_remove_body_motion_sample(RID p_body) {
+	body_motion_samples.erase(p_body);
 }
 
 RID PhysicsServer3D::shape_create(PS3DE::ShapeType p_shape) {
@@ -203,6 +406,10 @@ void PhysicsServer3D::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("body_set_state", "body", "state", "value"), &PhysicsServer3D::body_set_state);
 	ClassDB::bind_method(D_METHOD("body_get_state", "body", "state"), &PhysicsServer3D::body_get_state);
+
+	ClassDB::bind_method(D_METHOD("body_get_acceleration", "body"), &PhysicsServer3D::body_get_acceleration);
+	ClassDB::bind_method(D_METHOD("body_get_acceleration_at_position", "body", "global_point"), &PhysicsServer3D::body_get_acceleration_at_position);
+	ClassDB::bind_method(D_METHOD("body_get_acceleration_at_local_position", "body", "local_position"), &PhysicsServer3D::body_get_acceleration_at_local_position);
 
 	ClassDB::bind_method(D_METHOD("body_apply_central_impulse", "body", "impulse"), &PhysicsServer3D::body_apply_central_impulse);
 	ClassDB::bind_method(D_METHOD("body_apply_impulse", "body", "impulse", "position"), &PhysicsServer3D::body_apply_impulse, DEFVAL(Vector3()));

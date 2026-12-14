@@ -62,6 +62,20 @@ private:
 
 	PS3DE::BodyMode body_mode = PS3DE::BODY_MODE_STATIC;
 
+	// Velocity history used by get_acceleration_at_position(). Subclasses that receive per-tick
+	// physics state feed it through _update_motion_state().
+	struct MotionState {
+		Vector3 prev_linear_velocity;
+		Vector3 prev_angular_velocity;
+		Vector3 linear_acceleration;
+		Vector3 angular_acceleration;
+		Vector3 gravity;
+		real_t step = 0.0;
+		bool has_prev_velocity = false;
+	};
+
+	MotionState motion_state;
+
 	struct ShapeData {
 		ObjectID owner_id;
 		Transform3D xform;
@@ -123,6 +137,9 @@ protected:
 
 	virtual void _space_changed(const RID &p_new_space);
 
+	void _update_motion_state(const Vector3 &p_linear_velocity, const Vector3 &p_angular_velocity, const Vector3 &p_gravity, real_t p_step);
+	void _reset_motion_state();
+
 	void set_only_update_transform_changes(bool p_enable);
 	bool is_only_update_transform_changes_enabled() const;
 
@@ -175,6 +192,11 @@ public:
 
 	void set_capture_input_on_drag(bool p_capture);
 	bool get_capture_input_on_drag() const;
+
+	// Proper acceleration of the body at the given position, in m/s². The default implementation
+	// uses the physics server; subclasses that receive per-tick state can feed it for fresher values.
+	virtual Vector3 get_acceleration_at_position(const Vector3 &p_global_point) const;
+	virtual Vector3 get_acceleration_at_local_position(const Vector3 &p_local_position) const;
 
 	_FORCE_INLINE_ RID get_rid() const { return rid; }
 

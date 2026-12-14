@@ -171,6 +171,8 @@ void RigidBody2D::_sync_body_state(PhysicsDirectBodyState2D *p_state) {
 void RigidBody2D::_body_state_changed(PhysicsDirectBodyState2D *p_state) {
 	lock_callback();
 
+	_update_motion_state(p_state->get_linear_velocity(), p_state->get_angular_velocity(), p_state->get_total_gravity(), p_state->get_step());
+
 	if (GDVIRTUAL_IS_OVERRIDDEN(_integrate_forces)) {
 		_sync_body_state(p_state);
 

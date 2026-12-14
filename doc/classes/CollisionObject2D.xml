@@ -55,6 +55,25 @@
 				Creates a new shape owner for the given object. Returns [code]owner_id[/code] of the new owner for future reference.
 			</description>
 		</method>
+		<method name="get_acceleration_at_local_position" qualifiers="const">
+			<return type="Vector2" />
+			<param index="0" name="local_position" type="Vector2" />
+			<description>
+				Returns the body's proper acceleration at the given relative position, including the centripetal acceleration caused by rotation.
+				[param local_position] is the offset from the body origin in global coordinates.
+				The returned value is the acceleration felt by the body: the velocity change since the previous physics tick, divided by the tick duration, minus gravity. A body at rest on the ground therefore reports an upward acceleration, while a body in free fall reports zero.
+				See also [method get_acceleration_at_position].
+			</description>
+		</method>
+		<method name="get_acceleration_at_position" qualifiers="const">
+			<return type="Vector2" />
+			<param index="0" name="global_point" type="Vector2" />
+			<description>
+				Returns the body's proper acceleration at the given global position, including the centripetal acceleration caused by rotation.
+				This is equivalent to [code]get_acceleration_at_local_position(global_point - global_position)[/code].
+				See [method get_acceleration_at_local_position] for details on the returned value.
+			</description>
+		</method>
 		<method name="get_collision_layer_value" qualifiers="const">
 			<return type="bool" />
 			<param index="0" name="layer_number" type="int" />
